@@ -17,5 +17,23 @@
     "lon": 10.18,
     "aria": true,
     "notizie": true
+  },
+  {
+    "nome": "Elena",
+    "chat_id": "",
+    "luogo": "Bagnolo Mella",
+    "lat": 45.43,
+    "lon": 10.18,
+    "aria": true,
+    "notizie": true
+  },
+  {
+    "nome": "Annalisa",
+    "chat_id": "",
+    "luogo": "Bagnolo Mella",
+    "lat": 45.43,
+    "lon": 10.18,
+    "aria": true,
+    "notizie": true
   }
 ]
