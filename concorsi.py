@@ -307,6 +307,55 @@ def da_gazzetta(oggi):
     return out
 
 
+# --- Bollettino Regione Lombardia ---------------------------------------------------------
+PAGINE_ENTI = [
+    (r"spedali civili", "https://www.asst-spedalicivili.it/servizi/concorsi/concorsi_fase01.aspx"),
+    (r"valcamonica", "https://amministrazionedigitale.asst-valcamonica.it/Pages/Bandi/procedure/diconcorso/"),
+    (r"franciacorta", "https://www.asst-franciacorta.it"),
+    (r"garda", "https://www.asst-garda.it"),
+    (r"\(ATS\)|tutela della salute", "https://www.ats-brescia.it"),
+    (r"zooprofilattico", "https://www.izsler.it"),
+]
+
+
+def da_burl(oggi):
+    import burl
+    if "BURL" not in _cache:  # scaricato una volta sola anche con più persone
+        _cache["BURL"] = burl.voci_brescia(8)
+    out = []
+    for v in _cache["BURL"]:
+        titolo, testo = v["titolo"], v["testo"]
+        e_mobilita = bool(MOBILITA.search(titolo))
+        if e_mobilita and not CON_MOBILITA:
+            continue
+        if ESCLUDI.search(titolo) or not _indeterminato(titolo + " " + testo[:3000]):
+            continue
+        req = requisiti_titolo(testo)
+        profilo_ok = bool(PROFILO.search(GENERICO.sub(" ", titolo)))
+        titolo_ok = bool(TITOLO_OK.search(req))
+        restrittivo = bool(re.search(r"\bclass[ei]\b|\bLM\s?-\s?\d|\bL\s?-\s?\d|perito|geometra|ragioneri|"
+                                     r"indirizzo|laurea in [a-z]", req, re.I))
+        if not (profilo_ok or titolo_ok) or (restrittivo and not titolo_ok):
+            continue
+        scad = burl.scadenza_burl(testo)
+        if scad and scad < oggi:
+            continue
+        if not scad and (oggi - v["data"]).days > 70:  # troppo vecchio: ormai scaduto
+            continue
+        ente = _ente(re.sub(r"\s*\((ASST|ATS)\)\s*", " ", v["ente"]).replace("Azienda Socio Sanitaria Territoriale", "ASST")
+                     .replace("Agenzia di Tutela della Salute", "ATS"))
+        link = next((u for p, u in PAGINE_ENTI if re.search(p, v["ente"], re.I)),
+                    "https://www.consultazioniburl.servizirl.it/ConsultazioneBurl/")
+        out.append({
+            "ente": ente, "profilo": _profilo(titolo), "scadenza": scad, "pubblicazione": v["data"],
+            "sanita": bool(SANITA.search(v["ente"])), "link": link,
+            "fonte": f"BURL n.{v['numero']} del {v['data']:%d/%m}, pag. {v['pagina']}",
+            "mobilita": e_mobilita, "requisito": _riassunto_requisito(req), "titolo_verificato": titolo_ok,
+            "_testo": titolo,
+        })
+    return out
+
+
 # --- unione -------------------------------------------------------------------------------
 def _chiave(c):
     ente = re.sub(r"[^a-z]", "", c["ente"].lower())[:12]
@@ -318,19 +367,27 @@ def cerca(oggi, profilo="informatica"):
     global PROFILO, GENERICO, TITOLO_OK, CON_MOBILITA
     PROFILO, GENERICO, TITOLO_OK, CON_MOBILITA = PROFILI[profilo]
     risultati, errori = [], []
-    for nome, funz in (("inPA", da_inpa), ("Gazzetta Ufficiale", da_gazzetta)):
+    for nome, funz in (("inPA", da_inpa), ("Gazzetta Ufficiale", da_gazzetta), ("Bollettino Lombardia", da_burl)):
         try:
             risultati += funz(oggi)
         except Exception as ex:
             print(f"[concorsi] {nome} non raggiungibile: {ex}", file=sys.stderr)
             errori.append(nome)
-    # lo stesso bando può stare su entrambe le fonti: preferisci inPA (pagina del bando più completa)
-    visti, unici = {}, []
-    for c in sorted(risultati, key=lambda c: c["fonte"] != "inPA"):
-        k = _chiave(c)
-        if k in visti and c["scadenza"]:
+    # lo stesso bando può stare su più fonti: si tiene una voce sola, unendo le informazioni
+    # (scadenza dalla Gazzetta, requisiti dal Bollettino o da inPA)
+    def parole(c):
+        return set(w for w in re.findall(r"[a-zà-ù]{5,}", c["profilo"].lower()) if w not in
+                   ("posto", "posti", "copertura", "tempo", "indeterminato", "pieno", "professionisti", "salute"))
+    unici = []
+    for c in sorted(risultati, key=lambda c: {"inPA": 0}.get(c["fonte"], 1 if c["fonte"].startswith("Gazzetta") else 2)):
+        gemello = next((u for u in unici if _chiave(u)[0] == _chiave(c)[0] and
+                        len(parole(u) & parole(c)) >= min(2, len(parole(c)))), None)
+        if gemello:
+            if not gemello.get("requisito") and c.get("requisito"):
+                gemello["requisito"], gemello["titolo_verificato"] = c["requisito"], c["titolo_verificato"]
+            if not gemello.get("scadenza") and c.get("scadenza"):
+                gemello["scadenza"] = c["scadenza"]
             continue
-        visti[k] = c
         unici.append(c)
     for c in unici:
         c["avviso"] = "requisiti: verifica laurea ed esperienza" if re.search(r"dirigent", c["_testo"], re.I) else ""

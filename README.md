@@ -79,7 +79,8 @@ python brief.py --prova
 ## Limiti da sapere
 - **Concorsi**: il programma usa due fonti ufficiali. **inPA**, il portale del reclutamento pubblico, da cui legge
   tutti i bandi aperti con sede in provincia di Brescia. La **Gazzetta Ufficiale**, serie Concorsi, ultimi 30 giorni,
-  dove la sanità (ASST, ATS, IZSLER) pubblica i suoi bandi. Tiene i profili informatici (informatico, ICT, sistemi
+  dove la sanità (ASST, ATS, IZSLER) pubblica i suoi bandi. Il **Bollettino della Regione Lombardia** (serie
+  Avvisi e Concorsi, ultimi 8 numeri), con il testo completo dei bandi degli enti bresciani, compresi gli avvisi di mobilità. Tiene i profili informatici (informatico, ICT, sistemi
   informativi, analista, dirigente ingegnere...) e scarta mobilità, incarichi, tempo determinato e bandi scaduti.
   I profili tecnici generici (es. "funzionario tecnico" dei comuni) li esclude, perché di solito chiedono ingegneria
   civile o architettura. I comuni che pubblicano solo sul proprio albo e non su inPA possono sfuggire.
