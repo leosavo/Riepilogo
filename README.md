@@ -55,6 +55,8 @@ Il file `persone.json` contiene una scheda per ogni persona che riceve il riepil
 - `chat_id`: id della sua chat con il bot (oppure `chat_id_secret` con il nome di una chiave segreta)
 - `todoist_secret`: nome della chiave segreta col suo token Todoist (facoltativo; senza, niente lista "Da fare")
 - `concorsi`: `informatica`, `laboratorio`, oppure ometti la voce per non avere concorsi
+- `privati`: `laboratorio` o `informatica` per avere anche le offerte delle strutture private (Jobijoba, Poliambulanza,
+  Gruppo San Donato, Fatebenefratelli), vedi `privati.py`
 - `luogo`, `lat`, `lon`: dove guardare il meteo
 
 Per aggiungere qualcuno: la persona apre il bot su Telegram, tocca **Avvia** e scrive un messaggio; poi da

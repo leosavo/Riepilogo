@@ -28,6 +28,13 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
         cc+=f'<a class="cc" href="{html.escape(c.get("link","#"))}"><div class="ct">{tag}{san}<span class="sc">scad. {html.escape(c["scadenza"])}</span></div><div class="cn">{html.escape(c["profilo"])}</div><div class="ce">{html.escape(c["ente"])}</div>{warn}</a>'
     if not d["concorsi"]: cc='<div class="empty">Nessun concorso aperto con i tuoi filtri</div>'
     sez_td = f'<div class="card"><div class="lbl">Da fare</div>{td}</div>' if mostra_da_fare else ""
+    pv=""
+    for o in d.get("privati") or []:
+        tag='<span class="new">NUOVO</span>' if o.get("nuovo") else ""
+        info=" · ".join(x for x in (o.get("luogo",""), ("pubblicata il "+o["quando"]) if o.get("quando") else "", ("scad. "+o["scadenza"]) if o.get("scadenza") else "") if x)
+        pv+=f'<a class="cc" href="{html.escape(o["link"])}"><div class="ct">{tag}<span class="sc">{html.escape(info)}</span></div><div class="cn">{html.escape(o["titolo"])}</div><div class="ce">{html.escape(o["azienda"])}</div></a>'
+    if d.get("privati") is not None and not pv: pv='<div class="empty">Nessuna offerta al momento</div>'
+    sez_pv = f'<div class="card"><div class="lbl">Offerte nel privato</div>{pv}</div>' if d.get("privati") is not None else ""
     sez_cc = f'<div class="card"><div class="lbl">Concorsi aperti</div>{cc}</div>' if mostra_concorsi else ""
     page=f'''<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(d["data"])}</title><style>
     :root{{--bg:#0F1115;--card:#181B22;--txt:#ECEEF2;--mut:#8B93A1;--line:#262A33}}
@@ -53,6 +60,7 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
     <div class="card"><div class="lbl">Impegni</div>{ev}</div>
     {sez_td}
     {sez_cc}
+{sez_pv}
     <script>document.querySelectorAll(".td input").forEach(function(b){{var k="todo:"+b.dataset.k;try{{b.checked=localStorage.getItem(k)==="1"}}catch(e){{}}b.addEventListener("change",function(){{try{{localStorage.setItem(k,b.checked?"1":"0")}}catch(e){{}}}})}})</script></body></html>'''
     return page
 

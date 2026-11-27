@@ -210,6 +210,29 @@ def cerca_concorsi(oggi, profilo, STATO):
     return out
 
 
+# ---------------------------------------------------------------- offerte nel privato
+def cerca_privati(oggi, profilo, STATO):
+    import privati
+    trovate, errori = privati.cerca(oggi, profilo)
+    if errori and not trovate:
+        raise RuntimeError("fonti non raggiungibili: " + ", ".join(errori))
+    stato = json.loads(STATO.read_text()) if STATO.exists() else {}
+    primo_giro = not stato
+    out = []
+    for o in trovate:
+        chiave = o["titolo"].lower() + "|" + o["azienda"].lower()
+        recente = o.get("data") and (oggi - o["data"]).days <= 3
+        nuovo = bool(recente or (not primo_giro and chiave not in stato))
+        stato.setdefault(chiave, oggi.isoformat())
+        out.append({"titolo": o["titolo"], "azienda": o["azienda"], "luogo": o.get("luogo", ""),
+                    "link": o["link"], "nuovo": nuovo,
+                    "quando": o["data"].strftime("%d/%m") if o.get("data") else "",
+                    "scadenza": o["scadenza"].strftime("%d/%m") if o.get("scadenza") else ""})
+    limite = (oggi - dt.timedelta(days=90)).isoformat()
+    STATO.write_text(json.dumps({k: v for k, v in stato.items() if v >= limite}, indent=1))
+    return out
+
+
 # ---------------------------------------------------------------- testo e invio
 def testo_notifica(d, errori):
     chi = lambda p: "tu" if p == d["nome"] else p
@@ -250,6 +273,17 @@ def testo_notifica(d, errori):
                          f'{html.escape(c["profilo"])}</a>, scad. {c["scadenza"]}')
     else:
         righe.append("Nessun concorso aperto con i tuoi filtri")
+    if d.get("privati") is not None:
+        righe.append("\n🏥 <b>Offerte nel privato</b>")
+        if d["privati"]:
+            for o in d["privati"][:6]:
+                nuovo = "🆕 " if o.get("nuovo") else ""
+                righe.append(f'{nuovo}<a href="{html.escape(o["link"])}">{html.escape(o["azienda"])} – '
+                             f'{html.escape(o["titolo"])}</a>')
+            if len(d["privati"]) > 6:
+                righe.append(f"…e altre {len(d['privati']) - 6} nella pagina")
+        else:
+            righe.append("Nessuna offerta al momento")
     if errori:
         righe.append("\n⚠️ " + html.escape("; ".join(errori)))
     righe.append("\nApri l'allegato per la pagina completa")
@@ -291,7 +325,7 @@ def riepilogo_persona(p, giorno, adesso, a):
             return
 
     d = {"nome": nome, "data": f"{GIORNI[giorno.weekday()]} {giorno.day} {MESI[giorno.month - 1]}",
-         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None}
+         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None, "privati": None}
     lat, lon, luogo = p.get("lat", 45.43), p.get("lon", 10.18), p.get("luogo", "Bagnolo Mella")
     passi = [("impegni", lambda: leggi_impegni(giorno), "calendario FamilyWall non raggiungibile"),
              ("meteo", lambda: leggi_meteo(giorno, lat, lon, luogo), "meteo non disponibile")]
@@ -301,6 +335,9 @@ def riepilogo_persona(p, giorno, adesso, a):
     if p.get("concorsi"):
         passi.append(("concorsi", lambda: cerca_concorsi(giorno, p["concorsi"], STATI / f"{slug}-concorsi.json"),
                       "ricerca concorsi non riuscita"))
+    if p.get("privati"):
+        passi.append(("privati", lambda: cerca_privati(giorno, p["privati"], STATI / f"{slug}-privati.json"),
+                      "ricerca offerte private non riuscita"))
     errori = []
     for chiave, funz, msg in passi:
         try:
@@ -309,7 +346,7 @@ def riepilogo_persona(p, giorno, adesso, a):
             print(f"[{nome}/{chiave}] errore: {ex}", file=sys.stderr)
             errori.append(msg)
 
-    pagina_dati = dict(d, da_fare=d["da_fare"] or [], concorsi=d["concorsi"] or [])
+    pagina_dati = dict(d, da_fare=d["da_fare"] or [], concorsi=d["concorsi"] or [], privati=d["privati"])
     out = CARTELLA / f"riepilogo-{slug}-{giorno.isoformat()}.html"
     out.write_text(genera_pagina(pagina_dati, mostra_concorsi=d["concorsi"] is not None,
                                  mostra_da_fare=d["da_fare"] is not None), encoding="utf-8")
