@@ -107,7 +107,7 @@ def leggi_meteo(giorno):
     orario = []
     for t, temp, p, c in zip(h["time"], h["temperature_2m"], h["precipitation_probability"], h["weather_code"]):
         ora = int(t[11:13])
-        if 6 <= ora <= 22 and ora % 2 == 0:
+        if 6 <= ora <= 22:
             orario.append({"ora": t[11:13], "cond": _cond(c), "temp": round(temp), "pioggia": p or 0})
     # condizione "principale": quella più frequente nelle ore di giorno
     conds = [o["cond"] for o in orario] or ["nuvoloso"]
@@ -198,6 +198,17 @@ def testo_notifica(d, errori):
     m = d.get("meteo")
     if m:
         righe.append(f"\n☁️ {html.escape(m['descr'])}, {m['min']}°/{m['max']}°")
+        # ora per ora, ogni 3 ore: "06 🌫️ 5° · 09 ☁️ 7° · ..."
+        icone = {"sole": "☀️", "poco nuvoloso": "🌤️", "nuvoloso": "☁️", "nebbia": "🌫️", "pioviggine": "🌦️",
+                 "pioggia": "🌧️", "neve": "❄️", "temporale": "⛈️"}
+        ore = [o for o in m.get("orario", []) if int(o["ora"]) in (6, 9, 12, 15, 18, 21)]
+        if not ore:
+            ore = m.get("orario", [])[::2]
+        if ore:
+            def cella(o):
+                pioggia = f" {o['pioggia']}%" if o.get("pioggia", 0) >= 30 else ""
+                return f"{o['ora']} {icone.get(o['cond'], '')} {o['temp']}°{pioggia}"
+            righe.append(" · ".join(cella(o) for o in ore))
     righe.append("\n📅 <b>Impegni</b>")
     if d["impegni"]:
         for e in d["impegni"]:
