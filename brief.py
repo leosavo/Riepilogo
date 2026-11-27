@@ -1,0 +1,283 @@
+"""Riepilogo mattutino: impegni FamilyWall, meteo, lista Todoist e concorsi pubblici.
+
+Manda ogni mattina un messaggio Telegram con il riepilogo e la pagina grafica allegata.
+Configurazione tramite variabili d'ambiente (su GitHub: Settings > Secrets and variables > Actions):
+  FAMILYWALL_ICS_URL   link iCal del calendario FamilyWall
+  TODOIST_TOKEN        token API di Todoist (facoltativo)
+  TELEGRAM_BOT_TOKEN   token del bot creato con @BotFather
+  TELEGRAM_CHAT_ID     id della tua chat con il bot
+Opzioni da riga di comando:
+  --prova      non manda niente su Telegram, salva solo riepilogo.html e stampa il testo
+  --sempre     ignora il controllo dell'orario (utile per lanciarlo a mano)
+  --data AAAA-MM-GG   genera il riepilogo per un altro giorno
+"""
+import argparse
+import datetime as dt
+import html
+import json
+import os
+import sys
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import requests
+
+from pagina import genera_pagina
+
+TZ = ZoneInfo("Europe/Rome")
+LAT, LON, LUOGO = 45.43, 10.18, "Bagnolo Mella"
+IO = "Leonardo"  # il tuo nome come appare in FamilyWall
+ORA_INVIO = 6    # ora locale in cui deve partire il riepilogo
+STATO = Path(__file__).with_name("concorsi_visti.json")
+ULTIMO_INVIO = Path(__file__).with_name("ultimo_invio.txt")
+UA = {"User-Agent": "Mozilla/5.0 (riepilogo personale)"}
+
+MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
+        "agosto", "settembre", "ottobre", "novembre", "dicembre"]
+GIORNI = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"]
+
+
+# ---------------------------------------------------------------- impegni
+def leggi_impegni(giorno):
+    import icalendar
+    import recurring_ical_events
+
+    url = os.environ["FAMILYWALL_ICS_URL"]
+    r = requests.get(url, timeout=60, headers=UA)
+    r.raise_for_status()
+    cal = icalendar.Calendar.from_ical(r.content)
+
+    def nome(x):
+        cn = getattr(x, "params", {}).get("CN") if hasattr(x, "params") else None
+        return cn or str(x).replace("mailto:", "")
+
+    out = []
+    for e in recurring_ical_events.of(cal).between(giorno, giorno + dt.timedelta(days=1)):
+        att, org = e.get("ATTENDEE"), e.get("ORGANIZER")
+        if att is not None:
+            att = att if isinstance(att, list) else [att]
+            chi = ", ".join(nome(a) for a in att)
+        else:
+            chi = nome(org) if org else "tutti"
+        s = e["DTSTART"].dt
+        fine = e.get("DTEND").dt if e.get("DTEND") else None
+        if isinstance(s, dt.datetime):
+            ora = s.astimezone(TZ).strftime("%H:%M")
+            if isinstance(fine, dt.datetime):
+                ora += "–" + fine.astimezone(TZ).strftime("%H:%M")
+        else:
+            ora = "Tutto il giorno"
+        out.append({"ora": ora, "titolo": str(e.get("SUMMARY", "")).strip(), "chi": chi,
+                    "note": str(e.get("DESCRIPTION") or "").strip()[:120]})
+    out.sort(key=lambda e: "00" if e["ora"].startswith("Tutto") else e["ora"])
+    return out
+
+
+# ---------------------------------------------------------------- meteo
+def _cond(c):
+    if c == 0: return "sole"
+    if c in (1, 2): return "poco nuvoloso"
+    if c == 3: return "nuvoloso"
+    if c in (45, 48): return "nebbia"
+    if c in (51, 53, 55, 56, 57): return "pioviggine"
+    if c in (61, 63, 65, 66, 67, 80, 81, 82): return "pioggia"
+    if c in (71, 73, 75, 77, 85, 86): return "neve"
+    if c >= 95: return "temporale"
+    return "nuvoloso"
+
+
+DESCR = {"sole": "Sereno", "poco nuvoloso": "Poco nuvoloso", "nuvoloso": "Nuvoloso", "nebbia": "Nebbia",
+         "pioviggine": "Pioviggine", "pioggia": "Pioggia", "neve": "Neve", "temporale": "Temporali"}
+
+
+def leggi_meteo(giorno):
+    import time
+    for tentativo in range(3):
+        r = requests.get("https://api.open-meteo.com/v1/forecast", timeout=30, params={
+            "latitude": LAT, "longitude": LON, "timezone": "Europe/Rome",
+            "hourly": "temperature_2m,precipitation_probability,weather_code",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "start_date": giorno.isoformat(), "end_date": giorno.isoformat()})
+        if r.status_code != 429:
+            break
+        time.sleep(20)
+    r.raise_for_status()
+    w = r.json()
+    h, d = w["hourly"], w["daily"]
+    orario = []
+    for t, temp, p, c in zip(h["time"], h["temperature_2m"], h["precipitation_probability"], h["weather_code"]):
+        ora = int(t[11:13])
+        if 6 <= ora <= 22 and ora % 2 == 0:
+            orario.append({"ora": t[11:13], "cond": _cond(c), "temp": round(temp), "pioggia": p or 0})
+    # condizione "principale": quella più frequente nelle ore di giorno
+    conds = [o["cond"] for o in orario] or ["nuvoloso"]
+    principale = max(set(conds), key=conds.count)
+    descr = DESCR[principale]
+    if conds[0] == "nebbia" and principale != "nebbia":
+        descr = "Nebbia al mattino, poi " + descr.lower()
+    piove = [o["ora"] for o in orario if o["pioggia"] >= 40]
+    if piove:
+        descr += f", pioggia dalle {piove[0]}"
+    return {"luogo": LUOGO, "cond": principale, "descr": descr,
+            "max": round(d["temperature_2m_max"][0]), "min": round(d["temperature_2m_min"][0]),
+            "orario": orario}
+
+
+# ---------------------------------------------------------------- todoist
+def leggi_todoist(giorno):
+    token = os.environ.get("TODOIST_TOKEN")
+    if not token:
+        return None
+    hdr = {"Authorization": f"Bearer {token}"}
+    tasks, cursor = [], None
+    while True:
+        params = {"limit": 200}
+        if cursor:
+            params["cursor"] = cursor
+        r = requests.get("https://api.todoist.com/api/v1/tasks", headers=hdr, params=params, timeout=30)
+        if r.status_code == 404:  # vecchia API REST v2
+            r = requests.get("https://api.todoist.com/rest/v2/tasks", headers=hdr, timeout=30)
+            r.raise_for_status()
+            tasks = r.json()
+            break
+        r.raise_for_status()
+        data = r.json()
+        if isinstance(data, list):
+            tasks = data
+            break
+        tasks += data.get("results", [])
+        cursor = data.get("next_cursor")
+        if not cursor:
+            break
+
+    voci = []
+    for t in tasks:
+        due = (t.get("due") or {}).get("date")
+        if due:
+            d = dt.date.fromisoformat(due[:10])
+            if d < giorno:
+                testo, chiave = f"{t['content']} (scaduta {d:%d/%m})", (0, d)
+            elif d == giorno:
+                testo, chiave = f"{t['content']} (oggi)", (1, d)
+            else:
+                testo, chiave = f"{t['content']} ({d:%d/%m})", (2, d)
+        else:
+            testo, chiave = t["content"], (3, dt.date.max)
+        voci.append((chiave, testo))
+    return [v for _, v in sorted(voci)]
+
+
+# ---------------------------------------------------------------- concorsi
+def cerca_concorsi(oggi):
+    """Concorsi da inPA e Gazzetta Ufficiale (vedi concorsi.py), con il segno NUOVO."""
+    import concorsi
+    trovati, errori = concorsi.cerca(oggi)
+    if errori and not trovati:
+        raise RuntimeError("fonti non raggiungibili: " + ", ".join(errori))
+
+    # NUOVO = pubblicato negli ultimi 3 giorni, oppure mai visto nei giorni precedenti
+    stato = json.loads(STATO.read_text()) if STATO.exists() else {}
+    out = []
+    for c in trovati:
+        recente = c["pubblicazione"] and (oggi - c["pubblicazione"]).days <= 3
+        mai_visto = bool(stato) and c["link"] not in stato
+        stato.setdefault(c["link"], oggi.isoformat())
+        out.append({"ente": c["ente"], "profilo": c["profilo"],
+                    "scadenza": c["scadenza"].strftime("%d/%m") if c["scadenza"] else "?",
+                    "sanita": c["sanita"], "nuovo": bool(recente or mai_visto),
+                    "avviso": c["avviso"], "link": c["link"]})
+    limite = (oggi - dt.timedelta(days=120)).isoformat()
+    STATO.write_text(json.dumps({k: v for k, v in stato.items() if v >= limite}, indent=1))
+    return out
+
+
+# ---------------------------------------------------------------- testo e invio
+def testo_notifica(d, errori):
+    chi = lambda p: "tu" if p == IO else p
+    righe = [f"<b>Oggi, {d['data'][0].lower() + d['data'][1:]}</b>"]
+    m = d.get("meteo")
+    if m:
+        righe.append(f"\n☁️ {html.escape(m['descr'])}, {m['min']}°/{m['max']}°")
+    righe.append("\n📅 <b>Impegni</b>")
+    if d["impegni"]:
+        for e in d["impegni"]:
+            righe.append(f"{e['ora'].split('–')[0]} {html.escape(e['titolo'])} ({html.escape(chi(e['chi']))})")
+    else:
+        righe.append("Nessun impegno in calendario")
+    if d.get("da_fare") is not None:
+        righe.append(f"\n✅ <b>Da fare</b> ({len(d['da_fare'])})")
+        righe += [f"• {html.escape(t)}" for t in d["da_fare"][:3]]
+        if len(d["da_fare"]) > 3:
+            righe.append(f"…e altre {len(d['da_fare']) - 3}")
+    righe.append("\n📄 <b>Concorsi</b>")
+    if d["concorsi"]:
+        for c in d["concorsi"]:
+            nuovo = "🆕 " if c.get("nuovo") else ""
+            righe.append(f'{nuovo}<a href="{html.escape(c["link"])}">{html.escape(c["ente"])} – '
+                         f'{html.escape(c["profilo"])}</a>, scad. {c["scadenza"]}')
+    else:
+        righe.append("Nessun concorso aperto con i tuoi filtri")
+    if errori:
+        righe.append("\n⚠️ " + html.escape("; ".join(errori)))
+    righe.append("\nApri l'allegato per la pagina completa")
+    return "\n".join(righe)
+
+
+def invia_telegram(testo, file_html):
+    token, chat = os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"]
+    base = f"https://api.telegram.org/bot{token}"
+    r = requests.post(f"{base}/sendMessage", timeout=30, data={
+        "chat_id": chat, "text": testo, "parse_mode": "HTML", "disable_web_page_preview": "true"})
+    r.raise_for_status()
+    with open(file_html, "rb") as f:
+        r = requests.post(f"{base}/sendDocument", timeout=60, data={"chat_id": chat, "disable_notification": "true"},
+                          files={"document": (file_html.name, f, "text/html")})
+    r.raise_for_status()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--prova", action="store_true")
+    ap.add_argument("--sempre", action="store_true")
+    ap.add_argument("--data")
+    a = ap.parse_args()
+
+    adesso = dt.datetime.now(TZ)
+    # GitHub lancia il programma due volte (per l'ora legale) e a volte in ritardo:
+    # invia se a Roma sono tra le 6 e le 8 e oggi non è ancora partito.
+    if not (a.sempre or a.prova or a.data):
+        gia = ULTIMO_INVIO.exists() and ULTIMO_INVIO.read_text().strip() == adesso.date().isoformat()
+        if gia or not (ORA_INVIO <= adesso.hour < ORA_INVIO + 2):
+            print(f"Sono le {adesso:%H:%M} a Roma ({'già inviato oggi' if gia else 'fuori orario'}): esco.")
+            return
+    giorno = dt.date.fromisoformat(a.data) if a.data else adesso.date()
+
+    d = {"data": f"{GIORNI[giorno.weekday()]} {giorno.day} {MESI[giorno.month - 1]}",
+         "impegni": [], "meteo": None, "da_fare": None, "concorsi": []}
+    errori = []
+    for chiave, funz, msg in [("impegni", leggi_impegni, "calendario FamilyWall non raggiungibile"),
+                              ("meteo", leggi_meteo, "meteo non disponibile"),
+                              ("da_fare", leggi_todoist, "Todoist non raggiungibile"),
+                              ("concorsi", cerca_concorsi, "ricerca concorsi non riuscita")]:
+        try:
+            d[chiave] = funz(giorno)
+        except Exception as ex:
+            print(f"[{chiave}] errore: {ex}", file=sys.stderr)
+            errori.append(msg)
+
+    pagina_dati = dict(d, da_fare=d["da_fare"] or [])
+    out = Path(__file__).with_name(f"riepilogo-{giorno.isoformat()}.html")
+    out.write_text(genera_pagina(pagina_dati), encoding="utf-8")
+    testo = testo_notifica(d, errori)
+    print(testo)
+    if a.prova:
+        print(f"\n[prova] pagina salvata in {out}")
+        return
+    invia_telegram(testo, out)
+    if not a.data:
+        ULTIMO_INVIO.write_text(adesso.date().isoformat())
+    print("Inviato su Telegram.")
+
+
+if __name__ == "__main__":
+    main()
