@@ -50,10 +50,18 @@ ABBREVIAZIONI = [
 ]
 
 
+# titoli di studio che vanno bene, cercati nei requisiti del bando (PDF)
+LAUREA_INFORMATICA = re.compile(r"LM\s?-\s?32\b|\bL\s?-\s?0?8\b|ingegneria informatica|ingegneria dell.?\s?informazione|"
+                                r"qualsiasi (diploma di )?laurea|laurea (triennale |magistrale )?in qualsiasi|"
+                                r"qualunque (diploma di )?laurea|tutte le (classi di )?laure", re.I)
+LAUREA_LAB = re.compile(r"tecnico sanitario di laboratorio|L\s?/\s?SNT\s?-?\s?0?3|SNT\s?/\s?0?3|"
+                        r"qualsiasi (diploma di )?laurea|qualunque (diploma di )?laurea", re.I)
+
 PROFILI = {
-    "informatica": (PROFILO, GENERICO),
-    "laboratorio": (PROFILO_LAB, MAI),
+    "informatica": (PROFILO, GENERICO, LAUREA_INFORMATICA),
+    "laboratorio": (PROFILO_LAB, MAI, LAUREA_LAB),
 }
+TITOLO_OK = LAUREA_INFORMATICA
 
 # le pagine scaricate restano in memoria: con più persone si scaricano una volta sola
 _cache = {}
@@ -129,6 +137,46 @@ def _nome_profilo(c):
     return _profilo(c.get("titolo"))
 
 
+INPA_DETTAGLIO = "https://portale.inpa.gov.it/concorsi-smart/api/concorso-public-area/{}"
+INPA_MEDIA = "https://portale.inpa.gov.it/api/media/{}"
+
+
+def testo_bando(cid):
+    """Testo del bando inPA: descrizione + PDF del bando (se c'è). Rimane in memoria per il giro."""
+    k = ("BANDO", cid)
+    if k in _cache:
+        return _cache[k]
+    testi = []
+    try:
+        d = requests.get(INPA_DETTAGLIO.format(cid), headers=UA, timeout=60).json()
+        testi.append(_pulisci(d.get("descrizione")))
+        allegati = d.get("allegati") or []
+        allegati.sort(key=lambda a: a.get("tipo") != "BANDO_CONCORSO")
+        for a in allegati[:2]:
+            r = requests.get(INPA_MEDIA.format(a["mediaId"]), headers=UA, timeout=90)
+            if r.ok and r.content[:4] == b"%PDF":
+                from pypdf import PdfReader
+                import io
+                testi.append(" ".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(r.content)).pages))
+                break
+    except Exception as ex:
+        print(f"[concorsi] bando {cid} non leggibile: {ex}", file=sys.stderr)
+    _cache[k] = re.sub(r"\s+", " ", " ".join(testi))
+    return _cache[k]
+
+
+def requisiti_titolo(testo):
+    """La parte del bando che parla del titolo di studio richiesto."""
+    m = re.search(r"titolo di studio|requisiti specifici|diploma di laurea|laurea (magistrale|specialistica|triennale)",
+                  testo, re.I)
+    return testo[m.start():m.start() + 4000] if m else ""
+
+
+def _riassunto_requisito(req):
+    m = re.search(r"(?:titolo di studio[^:]{0,40}:|requisiti specifici[^:]{0,60}:)\s*(.{20,220}?)(?:\.\s|;|$)", req, re.I)
+    return re.sub(r"\s+", " ", m.group(1)).strip()[:200] if m else ""
+
+
 # --- inPA ---------------------------------------------------------------------------------
 def da_inpa(oggi):
     tutti, pagina = [], 0
@@ -152,12 +200,20 @@ def da_inpa(oggi):
         # il profilo si giudica solo da titolo e figura ricercata: nella descrizione compaiono spesso
         # frasi come "conoscenza delle applicazioni informatiche" che valgono per qualsiasi ruolo
         titolo = GENERICO.sub(" ", _pulisci(c.get("titolo")) + " " + _pulisci(c.get("figuraRicercata")))
-        if not PROFILO.search(titolo) or ESCLUDI.search(_pulisci(c.get("titolo"))):
-            continue
-        if not _indeterminato(testo):
+        if ESCLUDI.search(_pulisci(c.get("titolo"))) or not _indeterminato(testo):
             continue
         scad = dt.datetime.fromisoformat(c["dataScadenza"].replace("Z", "+00:00")).date() if c.get("dataScadenza") else None
         if scad and scad < oggi:
+            continue
+        # si legge il bando: va bene se il profilo è quello giusto e il titolo di studio non lo esclude,
+        # oppure se il bando accetta espressamente il titolo di studio della persona
+        req = requisiti_titolo(testo_bando(c["id"]))
+        profilo_ok = bool(PROFILO.search(titolo))
+        titolo_ok = bool(TITOLO_OK.search(req))
+        # bando che elenca titoli specifici (classi di laurea, diplomi di perito/geometra...) senza quello giusto
+        restrittivo = bool(re.search(r"\bclass[ei] (di laurea|L|LM)|\bLM\s?-\s?\d|\bL\s?-\s?\d|perito|geometra|"
+                                     r"ragioneri|indirizzo|laurea in [a-z]", req, re.I))
+        if not (profilo_ok or titolo_ok) or (restrittivo and not titolo_ok):
             continue
         pub = c.get("dataPubblicazione")
         ente = _ente((c.get("entiRiferimento") or [""])[0])
@@ -169,6 +225,8 @@ def da_inpa(oggi):
             "sanita": bool(SANITA.search(ente + " " + testo)),
             "link": INPA_BANDO.format(c["id"]),
             "fonte": "inPA",
+            "requisito": _riassunto_requisito(req),
+            "titolo_verificato": titolo_ok,
             "_testo": testo,
         })
     return out
@@ -230,6 +288,8 @@ def da_gazzetta(oggi):
                     "sanita": bool(SANITA.search(ente_raw)),
                     "link": _link_gu(link.group(1)) if link else f"{GU}/eli/gu/{a}/{m}/{g}/{num}/s4/html",
                     "fonte": f"Gazzetta Ufficiale n.{num}",
+                    "requisito": "",
+                    "titolo_verificato": False,
                     "_testo": desc,
                 })
     return out
@@ -243,8 +303,8 @@ def _chiave(c):
 
 def cerca(oggi, profilo="informatica"):
     """Concorsi aperti in provincia di Brescia per il profilo indicato (vedi PROFILI)."""
-    global PROFILO, GENERICO
-    PROFILO, GENERICO = PROFILI[profilo]
+    global PROFILO, GENERICO, TITOLO_OK
+    PROFILO, GENERICO, TITOLO_OK = PROFILI[profilo]
     risultati, errori = [], []
     for nome, funz in (("inPA", da_inpa), ("Gazzetta Ufficiale", da_gazzetta)):
         try:

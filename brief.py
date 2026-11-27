@@ -202,7 +202,8 @@ def cerca_concorsi(oggi, profilo, STATO):
         out.append({"ente": c["ente"], "profilo": c["profilo"],
                     "scadenza": c["scadenza"].strftime("%d/%m") if c["scadenza"] else "?",
                     "sanita": c["sanita"], "nuovo": bool(recente or mai_visto),
-                    "avviso": c["avviso"], "link": c["link"]})
+                    "avviso": c["avviso"], "link": c["link"], "requisito": c.get("requisito", ""),
+                    "titolo_verificato": c.get("titolo_verificato", False)})
     limite = (oggi - dt.timedelta(days=120)).isoformat()
     STATO.write_text(json.dumps({k: v for k, v in stato.items() if v >= limite}, indent=1))
     return out

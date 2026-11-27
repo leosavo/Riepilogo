@@ -22,6 +22,9 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
         tag='<span class="new">NUOVO</span>' if c.get("nuovo") else ""
         san='<span class="san">Sanità</span>' if c.get("sanita") else ""
         warn=f'<div class="warn">⚠️ {html.escape(c["avviso"])}</div>' if c.get("avviso") else ""
+        if c.get("requisito"):
+            spunta = "✓ " if c.get("titolo_verificato") else ""
+            warn += f'<div class="req">{spunta}Titolo richiesto: {html.escape(c["requisito"])}</div>'
         cc+=f'<a class="cc" href="{html.escape(c.get("link","#"))}"><div class="ct">{tag}{san}<span class="sc">scad. {html.escape(c["scadenza"])}</span></div><div class="cn">{html.escape(c["profilo"])}</div><div class="ce">{html.escape(c["ente"])}</div>{warn}</a>'
     if not d["concorsi"]: cc='<div class="empty">Nessun concorso aperto con i tuoi filtri</div>'
     sez_td = f'<div class="card"><div class="lbl">Da fare</div>{td}</div>' if mostra_da_fare else ""
@@ -43,7 +46,7 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
     .cc{{display:block;text-decoration:none;color:inherit;background:var(--bg);border-radius:14px;padding:12px;margin-bottom:8px}}
     .ct{{display:flex;gap:6px;align-items:center;margin-bottom:4px}}.new{{background:#E5484D;color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px}}
     .san{{background:#2FB38A22;color:#2FB38A;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px}}.sc{{margin-left:auto;font-size:12px;color:var(--mut)}}
-    .cn{{font-weight:600}}.ce{{font-size:13px;color:var(--mut)}}.warn{{font-size:12px;color:#E0A43A;margin-top:4px}}.empty{{color:var(--mut);padding:6px 0}}
+    .cn{{font-weight:600}}.ce{{font-size:13px;color:var(--mut)}}.req{{font-size:12px;color:var(--mut);margin-top:4px}}.warn{{font-size:12px;color:#E0A43A;margin-top:4px}}.empty{{color:var(--mut);padding:6px 0}}
     </style></head><body>
     <h1>{html.escape(d["data"])}</h1><p class="sub">Buongiorno {html.escape(d.get("nome",""))}</p>
     <div class="card"><div class="lbl">Meteo · {html.escape(w["luogo"])}</div><div class="wx"><div class="big">{ic(w["cond"])}</div><div><div class="tt">{w["max"]}° <span>/ {w["min"]}°</span></div><div class="wd">{html.escape(w["descr"])}</div></div></div><div class="hours">{hours}</div></div>
