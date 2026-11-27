@@ -49,12 +49,22 @@ Da domani parte da solo ogni mattina.
 
 ---
 
+## Più persone
+Il file `persone.json` contiene una scheda per ogni persona che riceve il riepilogo:
+- `nome`: come appare in FamilyWall (i suoi impegni compaiono come "tu")
+- `chat_id`: id della sua chat con il bot (oppure `chat_id_secret` con il nome di una chiave segreta)
+- `todoist_secret`: nome della chiave segreta col suo token Todoist (facoltativo; senza, niente lista "Da fare")
+- `concorsi`: `informatica`, `laboratorio`, oppure ometti la voce per non avere concorsi
+- `luogo`, `lat`, `lon`: dove guardare il meteo
+
+Per aggiungere qualcuno: la persona apre il bot su Telegram, tocca **Avvia** e scrive un messaggio; poi da
+`https://api.telegram.org/bot<TOKEN>/getUpdates` si legge il suo `chat id` e si aggiunge la scheda.
+Lanciando a mano con `--solo Emily` si manda il riepilogo a una persona sola.
+
 ## Personalizzare
 In cima a `brief.py`:
-- `LAT`, `LON`, `LUOGO`: posizione del meteo
-- `IO`: il tuo nome in FamilyWall (i tuoi impegni compaiono come "tu")
 - `ORA_INVIO`: ora del riepilogo; se la cambi, cambia anche i due orari `cron` nel file del workflow
-- in `concorsi.py`: `PROFILO` (profili cercati), `ESCLUDI` (cosa scartare), `ENTE_BRESCIA` (enti della Gazzetta)
+- in `concorsi.py`: `PROFILI` (profili cercati per ogni tipo: `informatica`, `laboratorio`), `ESCLUDI` (cosa scartare), `ENTE_BRESCIA` (enti della Gazzetta)
 
 I colori delle persone sono in `pagina.py` (dizionario `COL`).
 

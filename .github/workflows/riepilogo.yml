@@ -29,6 +29,7 @@ jobs:
         env:
           FAMILYWALL_ICS_URL: ${{ secrets.FAMILYWALL_ICS_URL }}
           TODOIST_TOKEN: ${{ secrets.TODOIST_TOKEN }}
+          TODOIST_TOKEN_EMILY: ${{ secrets.TODOIST_TOKEN_EMILY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         # lanciato a mano parte sempre, anche fuori orario
@@ -39,5 +40,5 @@ jobs:
         run: |
           git config user.name "riepilogo-bot"
           git config user.email "riepilogo-bot@users.noreply.github.com"
-          for f in concorsi_visti.json ultimo_invio.txt; do [ -f "$f" ] && git add "$f"; done
+          git add -A stato
           git diff --cached --quiet || (git commit -m "Aggiorna concorsi visti" && git push)

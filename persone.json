@@ -1,0 +1,20 @@
+[
+  {
+    "nome": "Leonardo",
+    "chat_id_secret": "TELEGRAM_CHAT_ID",
+    "todoist_secret": "TODOIST_TOKEN",
+    "concorsi": "informatica",
+    "luogo": "Bagnolo Mella",
+    "lat": 45.43,
+    "lon": 10.18
+  },
+  {
+    "nome": "Emily",
+    "chat_id": "",
+    "todoist_secret": "TODOIST_TOKEN_EMILY",
+    "concorsi": "laboratorio",
+    "luogo": "Bagnolo Mella",
+    "lat": 45.43,
+    "lon": 10.18
+  }
+]

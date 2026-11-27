@@ -5,12 +5,12 @@ COL={"Leonardo":"#4F7DF3","tu":"#4F7DF3","Annalisa":"#E0679A","Elena":"#2FB38A",
 def col(p): return COL.get(p,"#9AA3AF")
 ICON={"sole":"☀️","poco nuvoloso":"🌤️","nuvoloso":"☁️","coperto":"☁️","nebbia":"🌫️","pioggia":"🌧️","pioviggine":"🌦️","temporale":"⛈️","neve":"❄️"}
 def ic(c): return ICON.get(c.lower(),"🌡️")
-def genera_pagina(d):
+def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
     w=d.get("meteo") or {"luogo":"Bagnolo Mella","cond":"","descr":"Meteo non disponibile","max":"–","min":"–","orario":[]}
     hours="".join(f'<div class="h"><div class="ht">{h["ora"]}:00</div><div class="hi">{ic(h["cond"])}</div><div class="hv">{h["temp"]}°</div><div class="hp">{h.get("pioggia",0)}%</div></div>' for h in w["orario"])
     ev=""
     for e in sorted(d["impegni"],key=lambda e:e["ora"]):
-        p=e["chi"]; c=col(p); name="Tu" if p in ("Leonardo","tu") else ("Tutti" if p=="tutti" else p)
+        p=e["chi"]; c=col(p); name="Tu" if p in (d.get("nome","Leonardo"),"tu") else ("Tutti" if p=="tutti" else p)
         ev+=f'<div class="pg" style="background:{c}1F;border-color:{c}66;border-left:5px solid {c}"><div class="ph"><span class="av" style="background:{c}">{html.escape(name[0])}</span><span class="pnm" style="color:{c}">{html.escape(name)}</span><span class="cnt">{html.escape(e["ora"])}</span></div><div class="pn">{html.escape(e["titolo"])}</div>'+(f'<div class="pd" style="margin-left:34px">{html.escape(e["note"])}</div>' if e.get("note") else "")+'</div>'
     if not d["impegni"]: ev='<div class="empty">Nessun impegno in calendario</div>'
     td=""
@@ -24,6 +24,8 @@ def genera_pagina(d):
         warn=f'<div class="warn">⚠️ {html.escape(c["avviso"])}</div>' if c.get("avviso") else ""
         cc+=f'<a class="cc" href="{html.escape(c.get("link","#"))}"><div class="ct">{tag}{san}<span class="sc">scad. {html.escape(c["scadenza"])}</span></div><div class="cn">{html.escape(c["profilo"])}</div><div class="ce">{html.escape(c["ente"])}</div>{warn}</a>'
     if not d["concorsi"]: cc='<div class="empty">Nessun concorso aperto con i tuoi filtri</div>'
+    sez_td = f'<div class="card"><div class="lbl">Da fare</div>{td}</div>' if mostra_da_fare else ""
+    sez_cc = f'<div class="card"><div class="lbl">Concorsi aperti</div>{cc}</div>' if mostra_concorsi else ""
     page=f'''<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(d["data"])}</title><style>
     :root{{--bg:#0F1115;--card:#181B22;--txt:#ECEEF2;--mut:#8B93A1;--line:#262A33}}
     @media (prefers-color-scheme:light){{:root{{--bg:#F4F5F8;--card:#FFF;--txt:#14171C;--mut:#6B7280;--line:#E6E8EC}}}}
@@ -43,11 +45,11 @@ def genera_pagina(d):
     .san{{background:#2FB38A22;color:#2FB38A;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px}}.sc{{margin-left:auto;font-size:12px;color:var(--mut)}}
     .cn{{font-weight:600}}.ce{{font-size:13px;color:var(--mut)}}.warn{{font-size:12px;color:#E0A43A;margin-top:4px}}.empty{{color:var(--mut);padding:6px 0}}
     </style></head><body>
-    <h1>{html.escape(d["data"])}</h1><p class="sub">Buongiorno Leonardo</p>
+    <h1>{html.escape(d["data"])}</h1><p class="sub">Buongiorno {html.escape(d.get("nome",""))}</p>
     <div class="card"><div class="lbl">Meteo · {html.escape(w["luogo"])}</div><div class="wx"><div class="big">{ic(w["cond"])}</div><div><div class="tt">{w["max"]}° <span>/ {w["min"]}°</span></div><div class="wd">{html.escape(w["descr"])}</div></div></div><div class="hours">{hours}</div></div>
     <div class="card"><div class="lbl">Impegni</div>{ev}</div>
-    <div class="card"><div class="lbl">Da fare</div>{td}</div>
-    <div class="card"><div class="lbl">Concorsi aperti</div>{cc}</div>
+    {sez_td}
+    {sez_cc}
     <script>document.querySelectorAll(".td input").forEach(function(b){{var k="todo:"+b.dataset.k;try{{b.checked=localStorage.getItem(k)==="1"}}catch(e){{}}b.addEventListener("change",function(){{try{{localStorage.setItem(k,b.checked?"1":"0")}}catch(e){{}}}})}})</script></body></html>'''
     return page
 

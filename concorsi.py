@@ -25,6 +25,10 @@ MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
 PROFILO = re.compile(r"informatic|\bict\b|sistemi informativi|analista|programmator|sviluppator|"
                      r"transizione digitale|ingegner[ei] (informatic|dell.informazione|gestional|biomedic|clinic)|dirigente ingegnere|"
                      r"data (scien|analyst|engineer)|cyber|sicurezza informatica|statistic", re.I)
+# profilo adatto a un tecnico di laboratorio (sanitario, biomedico, di ricerca, universitario)
+PROFILO_LAB = re.compile(r"\blaborator|biomedic|analisi cliniche|settore tecnico,? scientifico|"
+                         r"collaboratore professionale di ricerca sanitaria|tecnico di ricerca", re.I)
+MAI = re.compile(r"(?!x)x")
 # cose da scartare anche se il profilo va bene
 ESCLUDI = re.compile(r"mobilit[àa]|stabilizzazion|interpello|prestazion[ei] d.opera|borsa|assegno di ricerca|"
                      r"incarico (quinquennale|di direttore|libero)|direttore (di )?struttura|progressione|"
@@ -44,6 +48,37 @@ ABBREVIAZIONI = [
     (r"^Agenzia (di )?Tutela della Salute (di |della )?", "ATS "),
     (r"^Universit[àa'`]* (degli Studi )?di Brescia$", "Università di Brescia"),
 ]
+
+
+PROFILI = {
+    "informatica": (PROFILO, GENERICO),
+    "laboratorio": (PROFILO_LAB, MAI),
+}
+
+# le pagine scaricate restano in memoria: con più persone si scaricano una volta sola
+_cache = {}
+
+
+def _get(url, **kw):
+    if ("GET", url) not in _cache:
+        r = requests.get(url, headers=UA, timeout=60, **kw)
+        r.raise_for_status()
+        _cache[("GET", url)] = r.text
+    return _cache[("GET", url)]
+
+
+def _post_json(url, params, corpo):
+    k = ("POST", url, str(sorted(params.items())), str(corpo))
+    if k not in _cache:
+        import time
+        for tentativo in range(4):  # inPA ogni tanto risponde con un errore temporaneo
+            r = requests.post(url, params=params, json=corpo, headers=UA, timeout=60)
+            if r.status_code < 500:
+                break
+            time.sleep(10 * (tentativo + 1))
+        r.raise_for_status()
+        _cache[k] = r.json()
+    return _cache[k]
 
 
 def _pulisci(t):
@@ -69,7 +104,11 @@ def _profilo(testo):
                   r"[«\"“]?([^,;.(«»\"“”]{6,90})", t, re.I)
     p = m.group(1) if m else t
     p = re.split(r"\s+(?:a tempo|da assegnare|per la|per l[’']|con rapporto|presso)\b|,\s*(?:a tempo|con rapporto)", p, flags=re.I)[0]
-    p = p.strip(" -–:").lower()
+    p = re.sub(r"^nell[’']\s*", "", p.strip(" -–:")).lower()
+    if p.startswith("area de"):
+        settore = re.search(r"settore\s+([\w-]+)", t, re.I)
+        if settore:
+            p += f" – settore {settore.group(1).lower()}"
     return (p[:1].upper() + p[1:])[:80] or t[:80]
 
 
@@ -97,9 +136,7 @@ def da_inpa(oggi):
              "provinciaCodice": None, "dateFrom": None, "dateTo": None, "livelliAnzianitaIds": None,
              "tipoImpiegoId": None, "salaryMin": None, "salaryMax": None}
     while pagina < 60:
-        r = requests.post(INPA_API, params={"page": pagina, "size": 100}, json=corpo, headers=UA, timeout=60)
-        r.raise_for_status()
-        d = r.json()
+        d = _post_json(INPA_API, {"page": pagina, "size": 100}, corpo)
         tutti += d.get("content", [])
         if d.get("last", True):
             break
@@ -154,20 +191,18 @@ def _link_gu(href):
 
 
 def da_gazzetta(oggi):
-    r = requests.get(f"{GU}/30giorni/concorsi", headers=UA, timeout=60)
-    r.raise_for_status()
-    numeri = sorted(set(re.findall(r"dataPubblicazioneGazzetta=(\d{4}-\d{2}-\d{2})&(?:amp;)?numeroGazzetta=(\d+)", r.text)))
+    elenco = _get(f"{GU}/30giorni/concorsi")
+    numeri = sorted(set(re.findall(r"dataPubblicazioneGazzetta=(\d{4}-\d{2}-\d{2})&(?:amp;)?numeroGazzetta=(\d+)", elenco)))
     out = []
     for data, num in numeri:
         a, m, g = data.split("-")
         try:
-            p = requests.get(f"{GU}/eli/gu/{a}/{m}/{g}/{num}/s4/html", headers=UA, timeout=60)
-            p.raise_for_status()
+            testo_gu = _get(f"{GU}/eli/gu/{a}/{m}/{g}/{num}/s4/html")
         except Exception as ex:
             print(f"[concorsi] GU n.{num} non raggiungibile: {ex}", file=sys.stderr)
             continue
         pub = dt.date.fromisoformat(data)
-        blocchi = p.text.split('<span class="emettitore">')[1:]
+        blocchi = testo_gu.split('<span class="emettitore">')[1:]
         for b in blocchi:
             ente_raw, _, resto = b.partition("</span>")
             if not ENTE_BRESCIA.search(ente_raw):
@@ -206,7 +241,10 @@ def _chiave(c):
     return (ente, c["scadenza"])
 
 
-def cerca(oggi):
+def cerca(oggi, profilo="informatica"):
+    """Concorsi aperti in provincia di Brescia per il profilo indicato (vedi PROFILI)."""
+    global PROFILO, GENERICO
+    PROFILO, GENERICO = PROFILI[profilo]
     risultati, errori = [], []
     for nome, funz in (("inPA", da_inpa), ("Gazzetta Ufficiale", da_gazzetta)):
         try:
@@ -231,7 +269,7 @@ def cerca(oggi):
 
 if __name__ == "__main__":
     oggi = dt.date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else dt.date.today()
-    res, err = cerca(oggi)
+    res, err = cerca(oggi, sys.argv[2] if len(sys.argv) > 2 else "informatica")
     for c in res:
         print(f"{'[SAN] ' if c['sanita'] else ''}{c['ente']} – {c['profilo']} | scad {c['scadenza']} | pub {c['pubblicazione']} | {c['fonte']}\n   {c['link']}")
     print("errori:", err)

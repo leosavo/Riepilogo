@@ -1,11 +1,10 @@
 """Riepilogo mattutino: impegni FamilyWall, meteo, lista Todoist e concorsi pubblici.
 
-Manda ogni mattina un messaggio Telegram con il riepilogo e la pagina grafica allegata.
-Configurazione tramite variabili d'ambiente (su GitHub: Settings > Secrets and variables > Actions):
-  FAMILYWALL_ICS_URL   link iCal del calendario FamilyWall
-  TODOIST_TOKEN        token API di Todoist (facoltativo)
-  TELEGRAM_BOT_TOKEN   token del bot creato con @BotFather
-  TELEGRAM_CHAT_ID     id della tua chat con il bot
+Manda ogni mattina a ogni persona di persone.json un messaggio Telegram con il suo riepilogo
+e la pagina grafica allegata. Chiavi segrete (su GitHub: Settings > Secrets and variables > Actions):
+  FAMILYWALL_ICS_URL   link iCal del calendario FamilyWall (condiviso)
+  TELEGRAM_BOT_TOKEN   token del bot creato con @BotFather (condiviso)
+  più quelle indicate per ogni persona in persone.json (es. TELEGRAM_CHAT_ID, TODOIST_TOKEN)
 Opzioni da riga di comando:
   --prova      non manda niente su Telegram, salva solo riepilogo.html e stampa il testo
   --sempre     ignora il controllo dell'orario (utile per lanciarlo a mano)
@@ -25,11 +24,10 @@ import requests
 from pagina import genera_pagina
 
 TZ = ZoneInfo("Europe/Rome")
-LAT, LON, LUOGO = 45.43, 10.18, "Bagnolo Mella"
-IO = "Leonardo"  # il tuo nome come appare in FamilyWall
 ORA_INVIO = 6    # ora locale in cui deve partire il riepilogo
-STATO = Path(__file__).with_name("concorsi_visti.json")
-ULTIMO_INVIO = Path(__file__).with_name("ultimo_invio.txt")
+CARTELLA = Path(__file__).parent
+PERSONE = CARTELLA / "persone.json"
+STATI = CARTELLA / "stato"   # concorsi già visti e data dell'ultimo invio, per persona
 UA = {"User-Agent": "Mozilla/5.0 (riepilogo personale)"}
 
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
@@ -38,7 +36,16 @@ GIORNI = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato",
 
 
 # ---------------------------------------------------------------- impegni
+_impegni_cache = {}
+
+
 def leggi_impegni(giorno):
+    if giorno not in _impegni_cache:
+        _impegni_cache[giorno] = _leggi_impegni(giorno)
+    return _impegni_cache[giorno]
+
+
+def _leggi_impegni(giorno):
     import icalendar
     import recurring_ical_events
 
@@ -90,7 +97,17 @@ DESCR = {"sole": "Sereno", "poco nuvoloso": "Poco nuvoloso", "nuvoloso": "Nuvolo
          "pioviggine": "Pioviggine", "pioggia": "Pioggia", "neve": "Neve", "temporale": "Temporali"}
 
 
-def leggi_meteo(giorno):
+_meteo_cache = {}
+
+
+def leggi_meteo(giorno, lat, lon, luogo):
+    k = (giorno, lat, lon)
+    if k not in _meteo_cache:
+        _meteo_cache[k] = _leggi_meteo(giorno, lat, lon, luogo)
+    return _meteo_cache[k]
+
+
+def _leggi_meteo(giorno, LAT, LON, LUOGO):
     import time
     for tentativo in range(3):
         r = requests.get("https://api.open-meteo.com/v1/forecast", timeout=30, params={
@@ -124,8 +141,7 @@ def leggi_meteo(giorno):
 
 
 # ---------------------------------------------------------------- todoist
-def leggi_todoist(giorno):
-    token = os.environ.get("TODOIST_TOKEN")
+def leggi_todoist(giorno, token):
     if not token:
         return None
     hdr = {"Authorization": f"Bearer {token}"}
@@ -168,19 +184,20 @@ def leggi_todoist(giorno):
 
 
 # ---------------------------------------------------------------- concorsi
-def cerca_concorsi(oggi):
+def cerca_concorsi(oggi, profilo, STATO):
     """Concorsi da inPA e Gazzetta Ufficiale (vedi concorsi.py), con il segno NUOVO."""
     import concorsi
-    trovati, errori = concorsi.cerca(oggi)
+    trovati, errori = concorsi.cerca(oggi, profilo)
     if errori and not trovati:
         raise RuntimeError("fonti non raggiungibili: " + ", ".join(errori))
 
     # NUOVO = pubblicato negli ultimi 3 giorni, oppure mai visto nei giorni precedenti
     stato = json.loads(STATO.read_text()) if STATO.exists() else {}
+    primo_giro = not stato  # la prima volta non segna tutto come nuovo
     out = []
     for c in trovati:
         recente = c["pubblicazione"] and (oggi - c["pubblicazione"]).days <= 3
-        mai_visto = bool(stato) and c["link"] not in stato
+        mai_visto = not primo_giro and c["link"] not in stato
         stato.setdefault(c["link"], oggi.isoformat())
         out.append({"ente": c["ente"], "profilo": c["profilo"],
                     "scadenza": c["scadenza"].strftime("%d/%m") if c["scadenza"] else "?",
@@ -193,7 +210,7 @@ def cerca_concorsi(oggi):
 
 # ---------------------------------------------------------------- testo e invio
 def testo_notifica(d, errori):
-    chi = lambda p: "tu" if p == IO else p
+    chi = lambda p: "tu" if p == d["nome"] else p
     righe = [f"<b>Oggi, {d['data'][0].lower() + d['data'][1:]}</b>"]
     m = d.get("meteo")
     if m:
@@ -220,8 +237,11 @@ def testo_notifica(d, errori):
         righe += [f"• {html.escape(t)}" for t in d["da_fare"][:3]]
         if len(d["da_fare"]) > 3:
             righe.append(f"…e altre {len(d['da_fare']) - 3}")
-    righe.append("\n📄 <b>Concorsi</b>")
-    if d["concorsi"]:
+    if d.get("concorsi") is not None:
+        righe.append("\n📄 <b>Concorsi</b>")
+    if d.get("concorsi") is None:
+        pass
+    elif d["concorsi"]:
         for c in d["concorsi"]:
             nuovo = "🆕 " if c.get("nuovo") else ""
             righe.append(f'{nuovo}<a href="{html.escape(c["link"])}">{html.escape(c["ente"])} – '
@@ -234,8 +254,8 @@ def testo_notifica(d, errori):
     return "\n".join(righe)
 
 
-def invia_telegram(testo, file_html):
-    token, chat = os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"]
+def invia_telegram(testo, file_html, chat):
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
     base = f"https://api.telegram.org/bot{token}"
     r = requests.post(f"{base}/sendMessage", timeout=30, data={
         "chat_id": chat, "text": testo, "parse_mode": "HTML", "disable_web_page_preview": "true"})
@@ -246,48 +266,84 @@ def invia_telegram(testo, file_html):
     r.raise_for_status()
 
 
+def _valore(p, chiave):
+    """Valore scritto in persone.json, oppure letto dalla chiave segreta indicata con "<chiave>_secret"."""
+    if p.get(chiave):
+        return str(p[chiave])
+    nome = p.get(chiave + "_secret")
+    return os.environ.get(nome, "") if nome else ""
+
+
+def riepilogo_persona(p, giorno, adesso, a):
+    nome = p["nome"]
+    slug = nome.lower()
+    chat = _valore(p, "chat_id")
+    if not chat and not a.prova:
+        print(f"[{nome}] manca l'id della chat Telegram: salto.")
+        return
+    ultimo = STATI / f"{slug}-ultimo-invio.txt"
+    if not (a.sempre or a.prova or a.data):
+        gia = ultimo.exists() and ultimo.read_text().strip() == adesso.date().isoformat()
+        if gia or not (ORA_INVIO <= adesso.hour < ORA_INVIO + 2):
+            print(f"[{nome}] {adesso:%H:%M} a Roma ({'già inviato oggi' if gia else 'fuori orario'}): salto.")
+            return
+
+    d = {"nome": nome, "data": f"{GIORNI[giorno.weekday()]} {giorno.day} {MESI[giorno.month - 1]}",
+         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None}
+    lat, lon, luogo = p.get("lat", 45.43), p.get("lon", 10.18), p.get("luogo", "Bagnolo Mella")
+    passi = [("impegni", lambda: leggi_impegni(giorno), "calendario FamilyWall non raggiungibile"),
+             ("meteo", lambda: leggi_meteo(giorno, lat, lon, luogo), "meteo non disponibile")]
+    token = _valore(p, "todoist")
+    if token:
+        passi.append(("da_fare", lambda: leggi_todoist(giorno, token), "Todoist non raggiungibile"))
+    if p.get("concorsi"):
+        passi.append(("concorsi", lambda: cerca_concorsi(giorno, p["concorsi"], STATI / f"{slug}-concorsi.json"),
+                      "ricerca concorsi non riuscita"))
+    errori = []
+    for chiave, funz, msg in passi:
+        try:
+            d[chiave] = funz()
+        except Exception as ex:
+            print(f"[{nome}/{chiave}] errore: {ex}", file=sys.stderr)
+            errori.append(msg)
+
+    pagina_dati = dict(d, da_fare=d["da_fare"] or [], concorsi=d["concorsi"] or [])
+    out = CARTELLA / f"riepilogo-{slug}-{giorno.isoformat()}.html"
+    out.write_text(genera_pagina(pagina_dati, mostra_concorsi=d["concorsi"] is not None,
+                                 mostra_da_fare=d["da_fare"] is not None), encoding="utf-8")
+    testo = testo_notifica(d, errori)
+    print(f"===== {nome} =====\n{testo}")
+    if a.prova:
+        print(f"[prova] pagina salvata in {out}\n")
+        return
+    invia_telegram(testo, out, chat)
+    if not a.data:
+        ultimo.write_text(adesso.date().isoformat())
+    print(f"[{nome}] inviato su Telegram.\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--prova", action="store_true")
     ap.add_argument("--sempre", action="store_true")
     ap.add_argument("--data")
+    ap.add_argument("--solo", help="manda solo a questa persona (nome come in persone.json)")
     a = ap.parse_args()
 
     adesso = dt.datetime.now(TZ)
-    # GitHub lancia il programma due volte (per l'ora legale) e a volte in ritardo:
-    # invia se a Roma sono tra le 6 e le 8 e oggi non è ancora partito.
-    if not (a.sempre or a.prova or a.data):
-        gia = ULTIMO_INVIO.exists() and ULTIMO_INVIO.read_text().strip() == adesso.date().isoformat()
-        if gia or not (ORA_INVIO <= adesso.hour < ORA_INVIO + 2):
-            print(f"Sono le {adesso:%H:%M} a Roma ({'già inviato oggi' if gia else 'fuori orario'}): esco.")
-            return
     giorno = dt.date.fromisoformat(a.data) if a.data else adesso.date()
-
-    d = {"data": f"{GIORNI[giorno.weekday()]} {giorno.day} {MESI[giorno.month - 1]}",
-         "impegni": [], "meteo": None, "da_fare": None, "concorsi": []}
-    errori = []
-    for chiave, funz, msg in [("impegni", leggi_impegni, "calendario FamilyWall non raggiungibile"),
-                              ("meteo", leggi_meteo, "meteo non disponibile"),
-                              ("da_fare", leggi_todoist, "Todoist non raggiungibile"),
-                              ("concorsi", cerca_concorsi, "ricerca concorsi non riuscita")]:
+    STATI.mkdir(exist_ok=True)
+    errori = 0
+    for p in json.loads(PERSONE.read_text(encoding="utf-8")):
+        if a.solo and p["nome"].lower() != a.solo.lower():
+            continue
         try:
-            d[chiave] = funz(giorno)
-        except Exception as ex:
-            print(f"[{chiave}] errore: {ex}", file=sys.stderr)
-            errori.append(msg)
-
-    pagina_dati = dict(d, da_fare=d["da_fare"] or [])
-    out = Path(__file__).with_name(f"riepilogo-{giorno.isoformat()}.html")
-    out.write_text(genera_pagina(pagina_dati), encoding="utf-8")
-    testo = testo_notifica(d, errori)
-    print(testo)
-    if a.prova:
-        print(f"\n[prova] pagina salvata in {out}")
-        return
-    invia_telegram(testo, out)
-    if not a.data:
-        ULTIMO_INVIO.write_text(adesso.date().isoformat())
-    print("Inviato su Telegram.")
+            riepilogo_persona(p, giorno, adesso, a)
+        except Exception as ex:  # un problema con una persona non blocca le altre
+            print(f"[{p['nome']}] invio non riuscito: {ex}", file=sys.stderr)
+            errori += 1
+    if errori:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
