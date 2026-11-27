@@ -35,6 +35,14 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
         pv+=f'<a class="cc" href="{html.escape(o["link"])}"><div class="ct">{tag}<span class="sc">{html.escape(info)}</span></div><div class="cn">{html.escape(o["titolo"])}</div><div class="ce">{html.escape(o["azienda"])}</div></a>'
     if d.get("privati") is not None and not pv: pv='<div class="empty">Nessuna offerta al momento</div>'
     sez_pv = f'<div class="card"><div class="lbl">Offerte nel privato</div>{pv}</div>' if d.get("privati") is not None else ""
+    a=d.get("aria")
+    riga_aria=""
+    if a:
+        pol=", ".join(a["pollini"]) if a["pollini"] else "assenti"
+        pm=f" · PM10 {a['pm10']} µg/m³" if a.get("pm10") is not None else ""
+        riga_aria=f'<div class="aria">{a["icona"]} Qualità dell\'aria <b>{html.escape(a["qualita"])}</b>{pm}<br>🌼 Pollini: {html.escape(pol)}</div>'
+    nz="".join(f'<a class="cc" href="{html.escape(x["link"])}"><div class="cn">{html.escape(x["titolo"])}</div><div class="ce">{html.escape(x.get("fonte",""))}</div></a>' for x in d.get("notizie") or [])
+    sez_nz=f'<div class="card"><div class="lbl">Notizie da Brescia</div>{nz}</div>' if nz else ""
     sez_cc = f'<div class="card"><div class="lbl">Concorsi aperti</div>{cc}</div>' if mostra_concorsi else ""
     page=f'''<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(d["data"])}</title><style>
     :root{{--bg:#0F1115;--card:#181B22;--txt:#ECEEF2;--mut:#8B93A1;--line:#262A33}}
@@ -53,14 +61,15 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
     .cc{{display:block;text-decoration:none;color:inherit;background:var(--bg);border-radius:14px;padding:12px;margin-bottom:8px}}
     .ct{{display:flex;gap:6px;align-items:center;margin-bottom:4px}}.new{{background:#E5484D;color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px}}
     .san{{background:#2FB38A22;color:#2FB38A;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px}}.sc{{margin-left:auto;font-size:12px;color:var(--mut)}}
-    .cn{{font-weight:600}}.ce{{font-size:13px;color:var(--mut)}}.req{{font-size:12px;color:var(--mut);margin-top:4px}}.warn{{font-size:12px;color:#E0A43A;margin-top:4px}}.empty{{color:var(--mut);padding:6px 0}}
+    .cn{{font-weight:600}}.ce{{font-size:13px;color:var(--mut)}}.aria{{margin-top:12px;font-size:14px;color:var(--mut);line-height:1.6}}.aria b{{color:var(--txt)}}.req{{font-size:12px;color:var(--mut);margin-top:4px}}.warn{{font-size:12px;color:#E0A43A;margin-top:4px}}.empty{{color:var(--mut);padding:6px 0}}
     </style></head><body>
     <h1>{html.escape(d["data"])}</h1><p class="sub">Buongiorno {html.escape(d.get("nome",""))}</p>
-    <div class="card"><div class="lbl">Meteo · {html.escape(w["luogo"])}</div><div class="wx"><div class="big">{ic(w["cond"])}</div><div><div class="tt">{w["max"]}° <span>/ {w["min"]}°</span></div><div class="wd">{html.escape(w["descr"])}</div></div></div><div class="hours">{hours}</div></div>
+    <div class="card"><div class="lbl">Meteo · {html.escape(w["luogo"])}</div><div class="wx"><div class="big">{ic(w["cond"])}</div><div><div class="tt">{w["max"]}° <span>/ {w["min"]}°</span></div><div class="wd">{html.escape(w["descr"])}</div></div></div><div class="hours">{hours}</div>{riga_aria}</div>
     <div class="card"><div class="lbl">Impegni</div>{ev}</div>
     {sez_td}
     {sez_cc}
 {sez_pv}
+{sez_nz}
     <script>document.querySelectorAll(".td input").forEach(function(b){{var k="todo:"+b.dataset.k;try{{b.checked=localStorage.getItem(k)==="1"}}catch(e){{}}b.addEventListener("change",function(){{try{{localStorage.setItem(k,b.checked?"1":"0")}}catch(e){{}}}})}})</script></body></html>'''
     return page
 

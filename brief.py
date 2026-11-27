@@ -251,6 +251,13 @@ def testo_notifica(d, errori):
                 pioggia = f" {o['pioggia']}%" if o.get("pioggia", 0) >= 30 else ""
                 return f"{o['ora']} {icone.get(o['cond'], '')} {o['temp']}°{pioggia}"
             righe.append(" · ".join(cella(o) for o in ore))
+    a = d.get("aria")
+    if a:
+        riga = f"{a['icona']} Aria {a['qualita']}"
+        if a.get("pm10") is not None:
+            riga += f" (PM10 {a['pm10']})"
+        riga += " · Pollini: " + (", ".join(a["pollini"]) if a["pollini"] else "assenti")
+        righe.append(riga)
     righe.append("\n📅 <b>Impegni</b>")
     if d["impegni"]:
         for e in d["impegni"]:
@@ -273,6 +280,11 @@ def testo_notifica(d, errori):
                          f'{html.escape(c["profilo"])}</a>, scad. {c["scadenza"]}')
     else:
         righe.append("Nessun concorso aperto con i tuoi filtri")
+    if d.get("notizie"):
+        righe.append("\n📰 <b>Notizie da Brescia</b>")
+        for nz in d["notizie"]:
+            fonte = f" ({html.escape(nz['fonte'])})" if nz.get("fonte") else ""
+            righe.append(f'• <a href="{html.escape(nz["link"])}">{html.escape(nz["titolo"])}</a>{fonte}')
     if d.get("privati") is not None:
         righe.append("\n🏥 <b>Offerte nel privato</b>")
         if d["privati"]:
@@ -325,7 +337,7 @@ def riepilogo_persona(p, giorno, adesso, a):
             return
 
     d = {"nome": nome, "data": f"{GIORNI[giorno.weekday()]} {giorno.day} {MESI[giorno.month - 1]}",
-         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None, "privati": None}
+         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None, "privati": None, "aria": None, "notizie": None}
     lat, lon, luogo = p.get("lat", 45.43), p.get("lon", 10.18), p.get("luogo", "Bagnolo Mella")
     passi = [("impegni", lambda: leggi_impegni(giorno), "calendario FamilyWall non raggiungibile"),
              ("meteo", lambda: leggi_meteo(giorno, lat, lon, luogo), "meteo non disponibile")]
@@ -335,6 +347,10 @@ def riepilogo_persona(p, giorno, adesso, a):
     if p.get("concorsi"):
         passi.append(("concorsi", lambda: cerca_concorsi(giorno, p["concorsi"], STATI / f"{slug}-concorsi.json"),
                       "ricerca concorsi non riuscita"))
+    if p.get("aria"):
+        passi.append(("aria", lambda: __import__("extra").leggi_aria(giorno, lat, lon), "qualità dell'aria non disponibile"))
+    if p.get("notizie"):
+        passi.append(("notizie", lambda: __import__("extra").leggi_notizie(3), "notizie non disponibili"))
     if p.get("privati"):
         passi.append(("privati", lambda: cerca_privati(giorno, p["privati"], STATI / f"{slug}-privati.json"),
                       "ricerca offerte private non riuscita"))

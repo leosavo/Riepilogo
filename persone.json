@@ -14,6 +14,8 @@
     "todoist_secret": "TODOIST_TOKEN_EMILY",
     "luogo": "Bagnolo Mella",
     "lat": 45.43,
-    "lon": 10.18
+    "lon": 10.18,
+    "aria": true,
+    "notizie": true
   }
 ]
