@@ -199,7 +199,8 @@ def cerca_concorsi(oggi, profilo, STATO):
         recente = c["pubblicazione"] and (oggi - c["pubblicazione"]).days <= 3
         mai_visto = not primo_giro and c["link"] not in stato
         stato.setdefault(c["link"], oggi.isoformat())
-        out.append({"ente": c["ente"], "profilo": c["profilo"],
+        profilo = c["profilo"] + (" (mobilità)" if c.get("mobilita") else "")
+        out.append({"ente": c["ente"], "profilo": profilo,
                     "scadenza": c["scadenza"].strftime("%d/%m") if c["scadenza"] else "?",
                     "sanita": c["sanita"], "nuovo": bool(recente or mai_visto),
                     "avviso": c["avviso"], "link": c["link"], "requisito": c.get("requisito", ""),

@@ -30,10 +30,12 @@ PROFILO_LAB = re.compile(r"\blaborator|biomedic|analisi cliniche|settore tecnico
                          r"collaboratore professionale di ricerca sanitaria|tecnico di ricerca", re.I)
 MAI = re.compile(r"(?!x)x")
 # cose da scartare anche se il profilo va bene
-ESCLUDI = re.compile(r"mobilit[àa]|stabilizzazion|interpello|prestazion[ei] d.opera|borsa|assegno di ricerca|"
+ESCLUDI = re.compile(r"stabilizzazion|interpello|prestazion[ei] d.opera|borsa|assegno di ricerca|"
                      r"incarico (quinquennale|di direttore|libero)|direttore (di )?struttura|progressione|"
-                     r"riservat[oa] (esclusivamente )?al personale interno|comando|ricercatore a tempo determinato|"
+                     r"riservat[oa] (esclusivamente )?al personale interno|ricercatore a tempo determinato|"
                      r"docent[ei]|tirocini", re.I)
+# avvisi riservati a chi è già dipendente pubblico (mobilità, comando)
+MOBILITA = re.compile(r"mobilit[àa]|\bcomando\b", re.I)
 # etichetta contrattuale delle università che contiene "informatico" anche per ruoli non informatici
 GENERICO = re.compile(r"settore tecnico,? scientifico,? tecnologico,? informatico e dei servizi generali", re.I)
 # enti della provincia di Brescia (per la Gazzetta, dove non c'è la sede)
@@ -57,11 +59,13 @@ LAUREA_INFORMATICA = re.compile(r"LM\s?-\s?32\b|\bL\s?-\s?0?8\b|ingegneria infor
 LAUREA_LAB = re.compile(r"tecnico sanitario di laboratorio|L\s?/\s?SNT\s?-?\s?0?3|SNT\s?/\s?0?3|"
                         r"qualsiasi (diploma di )?laurea|qualunque (diploma di )?laurea", re.I)
 
+# profilo: (profilo cercato, etichette da ignorare, titolo di studio, includi mobilità)
 PROFILI = {
-    "informatica": (PROFILO, GENERICO, LAUREA_INFORMATICA),
-    "laboratorio": (PROFILO_LAB, MAI, LAUREA_LAB),
+    "informatica": (PROFILO, GENERICO, LAUREA_INFORMATICA, False),
+    "laboratorio": (PROFILO_LAB, MAI, LAUREA_LAB, True),   # Emily è già dipendente pubblica
 }
 TITOLO_OK = LAUREA_INFORMATICA
+CON_MOBILITA = False
 
 # le pagine scaricate restano in memoria: con più persone si scaricano una volta sola
 _cache = {}
@@ -194,7 +198,9 @@ def da_inpa(oggi):
     for c in tutti:
         if "Brescia" not in (c.get("sedi") or []):
             continue
-        if any("mobilit" in x.lower() for x in c.get("categorie") or []):
+        e_mobilita = any("mobilit" in x.lower() for x in c.get("categorie") or []) or \
+            bool(MOBILITA.search(_pulisci(c.get("titolo"))))
+        if e_mobilita and not CON_MOBILITA:
             continue
         testo = " ".join(_pulisci(c.get(k)) for k in ("titolo", "descrizione", "descrizioneBreve", "figuraRicercata"))
         # il profilo si giudica solo da titolo e figura ricercata: nella descrizione compaiono spesso
@@ -225,6 +231,7 @@ def da_inpa(oggi):
             "sanita": bool(SANITA.search(ente + " " + testo)),
             "link": INPA_BANDO.format(c["id"]),
             "fonte": "inPA",
+            "mobilita": e_mobilita,
             "requisito": _riassunto_requisito(req),
             "titolo_verificato": titolo_ok,
             "_testo": testo,
@@ -268,13 +275,17 @@ def da_gazzetta(oggi):
             for ris in resto.split('<span class="risultato">')[1:]:
                 tipo = _pulisci(re.search(r'<span class="data">(.*?)</span>', ris, re.S).group(1)) if '<span class="data">' in ris else ""
                 riapertura = tipo.upper().startswith("RETTIFICA") and re.search(r"riapertura (dei )?termini", ris, re.I)
-                if not (tipo.upper().startswith("CONCORSO") or riapertura):
+                e_mobilita = tipo.upper().startswith("MOBILIT")
+                if not (tipo.upper().startswith("CONCORSO") or riapertura or (e_mobilita and CON_MOBILITA)):
                     continue
                 scad = _data_it(tipo)
                 link = re.search(r'href="(/atto/concorsi/caricaDettaglioAtto/[^"]+)"', ris)
                 ancore = re.findall(r"(?s)<a [^>]*>(.*?)</a>", ris)
                 desc = _pulisci(re.sub(r"(?s)<!--.*?-->|<span class=\"(riferimento|pagina)\">.*?</span>", "", ancore[-1])) if ancore else ""
                 desc = re.sub(r"\(\d{2}E\d{5}\)", "", desc).strip()
+                if MOBILITA.search(desc) and not CON_MOBILITA:
+                    continue
+                e_mobilita = e_mobilita or bool(MOBILITA.search(desc))
                 if not PROFILO.search(GENERICO.sub(" ", desc)) or ESCLUDI.search(desc) or not _indeterminato(desc):
                     continue
                 if scad and scad < oggi:
@@ -288,6 +299,7 @@ def da_gazzetta(oggi):
                     "sanita": bool(SANITA.search(ente_raw)),
                     "link": _link_gu(link.group(1)) if link else f"{GU}/eli/gu/{a}/{m}/{g}/{num}/s4/html",
                     "fonte": f"Gazzetta Ufficiale n.{num}",
+                    "mobilita": e_mobilita,
                     "requisito": "",
                     "titolo_verificato": False,
                     "_testo": desc,
@@ -303,8 +315,8 @@ def _chiave(c):
 
 def cerca(oggi, profilo="informatica"):
     """Concorsi aperti in provincia di Brescia per il profilo indicato (vedi PROFILI)."""
-    global PROFILO, GENERICO, TITOLO_OK
-    PROFILO, GENERICO, TITOLO_OK = PROFILI[profilo]
+    global PROFILO, GENERICO, TITOLO_OK, CON_MOBILITA
+    PROFILO, GENERICO, TITOLO_OK, CON_MOBILITA = PROFILI[profilo]
     risultati, errori = [], []
     for nome, funz in (("inPA", da_inpa), ("Gazzetta Ufficiale", da_gazzetta)):
         try:
