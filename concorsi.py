@@ -56,10 +56,10 @@ ABBREVIAZIONI = [
 LAUREA_INFORMATICA = re.compile(r"LM\s?-\s?32\b|\bL\s?-\s?0?8\b|ingegneria informatica|ingegneria dell.?\s?informazione|"
                                 r"qualsiasi (diploma di )?laurea|laurea (triennale |magistrale )?in qualsiasi|"
                                 r"qualunque (diploma di )?laurea|tutte le (classi di )?laure", re.I)
-LAUREA_LAB = re.compile(r"tecnico sanitario di laboratorio|L\s?/\s?SNT\s?-?\s?0?3|SNT\s?/\s?0?3|"
+LAUREA_LAB = re.compile(r"tecnico sanitario di laboratorio|tecniche di laboratorio biomedico|"
                         r"qualsiasi (diploma di )?laurea|qualunque (diploma di )?laurea", re.I)
+# nota: la classe L/SNT3 da sola non basta, comprende anche radiologia, audiometria, ecc.
 
-# profilo: (profilo cercato, etichette da ignorare, titolo di studio, includi mobilità)
 PROFILI = {
     "informatica": (PROFILO, GENERICO, LAUREA_INFORMATICA, False),
     "laboratorio": (PROFILO_LAB, MAI, LAUREA_LAB, True),   # Emily è già dipendente pubblica
