@@ -4,8 +4,10 @@ on:
   schedule:
     # GitHub usa l'ora UTC: 4:47 UTC = 6:47 con l'ora legale, 5:47 UTC = 6:47 con l'ora solare.
     # Il programma parte in entrambi i casi ma invia una volta sola al giorno, tra le 6 e le 8 di Roma.
-    - cron: "47 4 * * *"
-    - cron: "47 5 * * *"
+        - cron: "17 4 * * *"
+        - cron: "47 4 * * *"
+        - cron: "17 5 * * *"
+        - cron: "47 5 * * *"
   workflow_dispatch: {}   # per lanciarlo a mano dalla scheda Actions
 
 permissions:
