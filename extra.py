@@ -82,8 +82,40 @@ def leggi_notizie(n=3, ricerca=FONTI_LOCALI):
     return out
 
 
+# --- concorso scuola ----------------------------------------------------------------------
+FONTI_SCUOLA = ("(site:orizzontescuola.it OR site:tecnicadellascuola.it OR site:mim.gov.it OR "
+                "site:scuolainforma.news OR site:orizzontedocenti.it OR site:skuola.net)")
+GRADI = re.compile(r"primaria|infanzia|scuola dell.infanzia|maestr[ae]|ADMM|AAAA|EEEE", re.I)
+CONCORSO = re.compile(r"concors|bando|graduatori|prova (scritta|orale)|ammess|calendario|PNRR|reclutamento", re.I)
+
+
+def leggi_scuola(n=4, giorni=2):
+    """Notizie sul concorso docenti, prima quelle su primaria e infanzia."""
+    q = f'("concorso docenti" OR "concorso scuola" OR "concorso PNRR" OR "concorso ordinario") {FONTI_SCUOLA} when:{giorni}d'
+    r = requests.get("https://news.google.com/rss/search", headers=UA, timeout=30,
+                     params={"q": q, "hl": "it", "gl": "IT", "ceid": "IT:it"})
+    r.raise_for_status()
+    voci, visti = [], set()
+    for item in ET.fromstring(r.content).iter("item"):
+        titolo = html.unescape(item.findtext("title") or "").strip()
+        fonte = (item.findtext("source") or "").strip()
+        if fonte and titolo.endswith(" - " + fonte):
+            titolo = titolo[: -len(" - " + fonte)]
+        chiave = re.sub(r"\W", "", titolo.lower())[:50]
+        if not titolo or chiave in visti or not CONCORSO.search(titolo):
+            continue
+        visti.add(chiave)
+        voci.append({"titolo": titolo, "fonte": fonte, "link": item.findtext("link") or "",
+                     "focus": bool(GRADI.search(titolo))})
+    voci.sort(key=lambda v: not v["focus"])  # prima primaria/infanzia, poi il resto (ordine del feed)
+    return voci[:n]
+
+
 if __name__ == "__main__":
     oggi = dt.date.today()
     print(leggi_aria(oggi, 45.54, 10.22))
     for x in leggi_notizie():
         print(x)
+    print("--- scuola")
+    for x in leggi_scuola():
+        print(x["focus"], x["titolo"], "|", x["fonte"])
