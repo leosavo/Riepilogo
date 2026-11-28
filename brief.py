@@ -210,6 +210,21 @@ def cerca_concorsi(oggi, profilo, STATO):
     return out
 
 
+# ---------------------------------------------------------------- concorso scuola
+def notizie_scuola(STATO):
+    """Notizie sul concorso docenti uscite da ieri, senza ripetere quelle già mandate."""
+    import extra
+    voci = extra.leggi_scuola(n=10)
+    visti = json.loads(STATO.read_text()) if STATO.exists() else {}
+    oggi = dt.date.today().isoformat()
+    nuove = [v for v in voci if v["titolo"] not in visti]
+    for v in nuove:
+        visti[v["titolo"]] = oggi
+    limite = (dt.date.today() - dt.timedelta(days=30)).isoformat()
+    STATO.write_text(json.dumps({k: x for k, x in visti.items() if x >= limite}, indent=1, ensure_ascii=False))
+    return nuove[:4]
+
+
 # ---------------------------------------------------------------- offerte nel privato
 def cerca_privati(oggi, profilo, STATO):
     import privati
@@ -280,6 +295,14 @@ def testo_notifica(d, errori):
                          f'{html.escape(c["profilo"])}</a>, scad. {c["scadenza"]}')
     else:
         righe.append("Nessun concorso aperto con i tuoi filtri")
+    if d.get("scuola") is not None:
+        righe.append("\n🍎 <b>Concorso scuola – infanzia e primaria</b>")
+        if d["scuola"]:
+            for nz in d["scuola"]:
+                fonte = f" ({html.escape(nz['fonte'])})" if nz.get("fonte") else ""
+                righe.append(f'• <a href="{html.escape(nz["link"])}">{html.escape(nz["titolo"])}</a>{fonte}')
+        else:
+            righe.append("Nessuna novità da ieri")
     if d.get("notizie"):
         righe.append("\n📰 <b>Notizie da Brescia</b>")
         for nz in d["notizie"]:
@@ -337,7 +360,7 @@ def riepilogo_persona(p, giorno, adesso, a):
             return
 
     d = {"nome": nome, "data": f"{GIORNI[giorno.weekday()]} {giorno.day} {MESI[giorno.month - 1]}",
-         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None, "privati": None, "aria": None, "notizie": None}
+         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None, "privati": None, "aria": None, "notizie": None, "scuola": None}
     lat, lon, luogo = p.get("lat", 45.43), p.get("lon", 10.18), p.get("luogo", "Bagnolo Mella")
     passi = [("impegni", lambda: leggi_impegni(giorno), "calendario FamilyWall non raggiungibile"),
              ("meteo", lambda: leggi_meteo(giorno, lat, lon, luogo), "meteo non disponibile")]
@@ -351,6 +374,8 @@ def riepilogo_persona(p, giorno, adesso, a):
         passi.append(("aria", lambda: __import__("extra").leggi_aria(giorno, lat, lon), "qualità dell'aria non disponibile"))
     if p.get("notizie"):
         passi.append(("notizie", lambda: __import__("extra").leggi_notizie(3), "notizie non disponibili"))
+    if p.get("scuola"):
+        passi.append(("scuola", lambda: notizie_scuola(STATI / f"{slug}-scuola.json"), "notizie sul concorso scuola non disponibili"))
     if p.get("privati"):
         passi.append(("privati", lambda: cerca_privati(giorno, p["privati"], STATI / f"{slug}-privati.json"),
                       "ricerca offerte private non riuscita"))
