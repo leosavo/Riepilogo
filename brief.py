@@ -25,6 +25,7 @@ from pagina import genera_pagina
 
 TZ = ZoneInfo("Europe/Rome")
 ORA_INVIO = 6    # ora locale in cui deve partire il riepilogo
+ORA_FINE = 12    # GitHub a volte avvia con ore di ritardo: fino a quest'ora il riepilogo parte comunque
 CARTELLA = Path(__file__).parent
 PERSONE = CARTELLA / "persone.json"
 STATI = CARTELLA / "stato"   # concorsi già visti e data dell'ultimo invio, per persona
@@ -355,7 +356,7 @@ def riepilogo_persona(p, giorno, adesso, a):
     ultimo = STATI / f"{slug}-ultimo-invio.txt"
     if not (a.sempre or a.prova or a.data):
         gia = ultimo.exists() and ultimo.read_text().strip() == adesso.date().isoformat()
-        if gia or not (ORA_INVIO <= adesso.hour < ORA_INVIO + 2):
+        if gia or not (ORA_INVIO <= adesso.hour < ORA_FINE):
             print(f"[{nome}] {adesso:%H:%M} a Roma ({'già inviato oggi' if gia else 'fuori orario'}): salto.")
             return
 
