@@ -100,6 +100,42 @@ DESCR = {"sole": "Sereno", "poco nuvoloso": "Poco nuvoloso", "nuvoloso": "Nuvolo
 
 _meteo_cache = {}
 
+# simboli MET Norway -> condizioni usate nella pagina
+def _cond_met(simbolo):
+    s = simbolo or ""
+    if "thunder" in s: return "temporale"
+    if "snow" in s or "sleet" in s: return "neve"
+    if "fog" in s: return "nebbia"
+    if "lightrain" in s or "drizzle" in s: return "pioviggine"
+    if "rain" in s: return "pioggia"
+    if "partlycloudy" in s or "fair" in s: return "poco nuvoloso"
+    if "clearsky" in s: return "sole"
+    return "nuvoloso"
+
+
+def _meteo_met_norway(giorno, LAT, LON, LUOGO):
+    r = requests.get("https://api.met.no/weatherapi/locationforecast/2.0/compact", timeout=40,
+                     params={"lat": LAT, "lon": LON},
+                     headers={"User-Agent": "riepilogo-mattutino github.com/leosavo/riepilogo"})
+    r.raise_for_status()
+    orario, temps = [], []
+    for p in r.json()["properties"]["timeseries"]:
+        t = dt.datetime.fromisoformat(p["time"].replace("Z", "+00:00")).astimezone(TZ)
+        if t.date() != giorno:
+            continue
+        temp = p["data"]["instant"]["details"]["air_temperature"]
+        temps.append(temp)
+        if 6 <= t.hour <= 22:
+            nxt = p["data"].get("next_1_hours") or p["data"].get("next_6_hours") or {}
+            mm = (nxt.get("details") or {}).get("precipitation_amount", 0) or 0
+            orario.append({"ora": f"{t.hour:02d}", "cond": _cond_met((nxt.get("summary") or {}).get("symbol_code")),
+                           "temp": round(temp), "pioggia": 70 if mm >= 0.5 else (30 if mm > 0 else 0)})
+    conds = [o["cond"] for o in orario] or ["nuvoloso"]
+    principale = max(set(conds), key=conds.count)
+    return {"luogo": LUOGO, "cond": principale, "descr": DESCR[principale],
+            "max": round(max(temps)) if temps else "–", "min": round(min(temps)) if temps else "–",
+            "orario": orario}
+
 
 def leggi_meteo(giorno, lat, lon, luogo):
     k = (giorno, lat, lon)
@@ -109,17 +145,25 @@ def leggi_meteo(giorno, lat, lon, luogo):
 
 
 def _leggi_meteo(giorno, LAT, LON, LUOGO):
+    """Open-Meteo con più tentativi; se non risponde, il servizio meteo norvegese (MET Norway)."""
     import time
-    for tentativo in range(3):
-        r = requests.get("https://api.open-meteo.com/v1/forecast", timeout=30, params={
-            "latitude": LAT, "longitude": LON, "timezone": "Europe/Rome",
-            "hourly": "temperature_2m,precipitation_probability,weather_code",
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-            "start_date": giorno.isoformat(), "end_date": giorno.isoformat()})
-        if r.status_code != 429:
-            break
-        time.sleep(20)
-    r.raise_for_status()
+    r, ultimo_errore = None, None
+    for tentativo in range(4):
+        try:
+            r = requests.get("https://api.open-meteo.com/v1/forecast", timeout=40, params={
+                "latitude": LAT, "longitude": LON, "timezone": "Europe/Rome",
+                "hourly": "temperature_2m,precipitation_probability,weather_code",
+                "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                "start_date": giorno.isoformat(), "end_date": giorno.isoformat()})
+            if r.status_code < 400:
+                break
+            ultimo_errore = f"HTTP {r.status_code}"
+        except requests.RequestException as ex:  # timeout, connessione caduta...
+            ultimo_errore, r = ex, None
+        time.sleep(15 * (tentativo + 1))
+    if r is None or r.status_code >= 400:
+        print(f"[meteo] Open-Meteo non risponde ({ultimo_errore}), uso MET Norway", file=sys.stderr)
+        return _meteo_met_norway(giorno, LAT, LON, LUOGO)
     w = r.json()
     h, d = w["hourly"], w["daily"]
     orario = []
