@@ -42,6 +42,10 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
         pm=f" · PM10 {a['pm10']} µg/m³" if a.get("pm10") is not None else ""
         riga_aria=f'<div class="aria">{a["icona"]} Qualità dell\'aria <b>{html.escape(a["qualita"])}</b>{pm}<br>🌼 Pollini: {html.escape(pol)}</div>'
     nz="".join(f'<a class="cc" href="{html.escape(x["link"])}"><div class="cn">{html.escape(x["titolo"])}</div><div class="ce">{html.escape(x.get("fonte",""))}</div></a>' for x in d.get("notizie") or [])
+    sc=d.get("scuola")
+    scv="".join(f'<a class="cc" href="{html.escape(x["link"])}"><div class="cn">{html.escape(x["titolo"])}</div><div class="ce">{html.escape(x.get("fonte",""))}</div></a>' for x in sc or [])
+    if sc is not None and not scv: scv='<div class="empty">Nessuna novità da ieri</div>'
+    sez_sc=f'<div class="card"><div class="lbl">Concorso scuola · infanzia e primaria</div>{scv}</div>' if sc is not None else ""
     sez_nz=f'<div class="card"><div class="lbl">Notizie da Brescia</div>{nz}</div>' if nz else ""
     sez_cc = f'<div class="card"><div class="lbl">Concorsi aperti</div>{cc}</div>' if mostra_concorsi else ""
     page=f'''<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(d["data"])}</title><style>
@@ -69,6 +73,7 @@ def genera_pagina(d, mostra_concorsi=True, mostra_da_fare=True):
     {sez_td}
     {sez_cc}
 {sez_pv}
+{sez_sc}
 {sez_nz}
     <script>document.querySelectorAll(".td input").forEach(function(b){{var k="todo:"+b.dataset.k;try{{b.checked=localStorage.getItem(k)==="1"}}catch(e){{}}b.addEventListener("change",function(){{try{{localStorage.setItem(k,b.checked?"1":"0")}}catch(e){{}}}})}})</script></body></html>'''
     return page

@@ -25,6 +25,7 @@ from pagina import genera_pagina
 
 TZ = ZoneInfo("Europe/Rome")
 ORA_INVIO = 6    # ora locale in cui deve partire il riepilogo
+ORA_FINE = 12    # GitHub a volte avvia con ore di ritardo: fino a quest'ora il riepilogo parte comunque
 CARTELLA = Path(__file__).parent
 PERSONE = CARTELLA / "persone.json"
 STATI = CARTELLA / "stato"   # concorsi già visti e data dell'ultimo invio, per persona
@@ -99,6 +100,42 @@ DESCR = {"sole": "Sereno", "poco nuvoloso": "Poco nuvoloso", "nuvoloso": "Nuvolo
 
 _meteo_cache = {}
 
+# simboli MET Norway -> condizioni usate nella pagina
+def _cond_met(simbolo):
+    s = simbolo or ""
+    if "thunder" in s: return "temporale"
+    if "snow" in s or "sleet" in s: return "neve"
+    if "fog" in s: return "nebbia"
+    if "lightrain" in s or "drizzle" in s: return "pioviggine"
+    if "rain" in s: return "pioggia"
+    if "partlycloudy" in s or "fair" in s: return "poco nuvoloso"
+    if "clearsky" in s: return "sole"
+    return "nuvoloso"
+
+
+def _meteo_met_norway(giorno, LAT, LON, LUOGO):
+    r = requests.get("https://api.met.no/weatherapi/locationforecast/2.0/compact", timeout=40,
+                     params={"lat": LAT, "lon": LON},
+                     headers={"User-Agent": "riepilogo-mattutino github.com/leosavo/riepilogo"})
+    r.raise_for_status()
+    orario, temps = [], []
+    for p in r.json()["properties"]["timeseries"]:
+        t = dt.datetime.fromisoformat(p["time"].replace("Z", "+00:00")).astimezone(TZ)
+        if t.date() != giorno:
+            continue
+        temp = p["data"]["instant"]["details"]["air_temperature"]
+        temps.append(temp)
+        if 6 <= t.hour <= 22:
+            nxt = p["data"].get("next_1_hours") or p["data"].get("next_6_hours") or {}
+            mm = (nxt.get("details") or {}).get("precipitation_amount", 0) or 0
+            orario.append({"ora": f"{t.hour:02d}", "cond": _cond_met((nxt.get("summary") or {}).get("symbol_code")),
+                           "temp": round(temp), "pioggia": 70 if mm >= 0.5 else (30 if mm > 0 else 0)})
+    conds = [o["cond"] for o in orario] or ["nuvoloso"]
+    principale = max(set(conds), key=conds.count)
+    return {"luogo": LUOGO, "cond": principale, "descr": DESCR[principale],
+            "max": round(max(temps)) if temps else "–", "min": round(min(temps)) if temps else "–",
+            "orario": orario}
+
 
 def leggi_meteo(giorno, lat, lon, luogo):
     k = (giorno, lat, lon)
@@ -108,17 +145,25 @@ def leggi_meteo(giorno, lat, lon, luogo):
 
 
 def _leggi_meteo(giorno, LAT, LON, LUOGO):
+    """Open-Meteo con più tentativi; se non risponde, il servizio meteo norvegese (MET Norway)."""
     import time
-    for tentativo in range(3):
-        r = requests.get("https://api.open-meteo.com/v1/forecast", timeout=30, params={
-            "latitude": LAT, "longitude": LON, "timezone": "Europe/Rome",
-            "hourly": "temperature_2m,precipitation_probability,weather_code",
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-            "start_date": giorno.isoformat(), "end_date": giorno.isoformat()})
-        if r.status_code != 429:
-            break
-        time.sleep(20)
-    r.raise_for_status()
+    r, ultimo_errore = None, None
+    for tentativo in range(4):
+        try:
+            r = requests.get("https://api.open-meteo.com/v1/forecast", timeout=40, params={
+                "latitude": LAT, "longitude": LON, "timezone": "Europe/Rome",
+                "hourly": "temperature_2m,precipitation_probability,weather_code",
+                "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                "start_date": giorno.isoformat(), "end_date": giorno.isoformat()})
+            if r.status_code < 400:
+                break
+            ultimo_errore = f"HTTP {r.status_code}"
+        except requests.RequestException as ex:  # timeout, connessione caduta...
+            ultimo_errore, r = ex, None
+        time.sleep(15 * (tentativo + 1))
+    if r is None or r.status_code >= 400:
+        print(f"[meteo] Open-Meteo non risponde ({ultimo_errore}), uso MET Norway", file=sys.stderr)
+        return _meteo_met_norway(giorno, LAT, LON, LUOGO)
     w = r.json()
     h, d = w["hourly"], w["daily"]
     orario = []
@@ -210,6 +255,21 @@ def cerca_concorsi(oggi, profilo, STATO):
     return out
 
 
+# ---------------------------------------------------------------- concorso scuola
+def notizie_scuola(STATO):
+    """Notizie sul concorso docenti uscite da ieri, senza ripetere quelle già mandate."""
+    import extra
+    voci = extra.leggi_scuola(n=10)
+    visti = json.loads(STATO.read_text()) if STATO.exists() else {}
+    oggi = dt.date.today().isoformat()
+    nuove = [v for v in voci if v["titolo"] not in visti]
+    for v in nuove:
+        visti[v["titolo"]] = oggi
+    limite = (dt.date.today() - dt.timedelta(days=30)).isoformat()
+    STATO.write_text(json.dumps({k: x for k, x in visti.items() if x >= limite}, indent=1, ensure_ascii=False))
+    return nuove[:4]
+
+
 # ---------------------------------------------------------------- offerte nel privato
 def cerca_privati(oggi, profilo, STATO):
     import privati
@@ -280,6 +340,14 @@ def testo_notifica(d, errori):
                          f'{html.escape(c["profilo"])}</a>, scad. {c["scadenza"]}')
     else:
         righe.append("Nessun concorso aperto con i tuoi filtri")
+    if d.get("scuola") is not None:
+        righe.append("\n🍎 <b>Concorso scuola – infanzia e primaria</b>")
+        if d["scuola"]:
+            for nz in d["scuola"]:
+                fonte = f" ({html.escape(nz['fonte'])})" if nz.get("fonte") else ""
+                righe.append(f'• <a href="{html.escape(nz["link"])}">{html.escape(nz["titolo"])}</a>{fonte}')
+        else:
+            righe.append("Nessuna novità da ieri")
     if d.get("notizie"):
         righe.append("\n📰 <b>Notizie da Brescia</b>")
         for nz in d["notizie"]:
@@ -332,12 +400,12 @@ def riepilogo_persona(p, giorno, adesso, a):
     ultimo = STATI / f"{slug}-ultimo-invio.txt"
     if not (a.sempre or a.prova or a.data):
         gia = ultimo.exists() and ultimo.read_text().strip() == adesso.date().isoformat()
-        if gia or not (ORA_INVIO <= adesso.hour < ORA_INVIO + 2):
+        if gia or not (ORA_INVIO <= adesso.hour < ORA_FINE):
             print(f"[{nome}] {adesso:%H:%M} a Roma ({'già inviato oggi' if gia else 'fuori orario'}): salto.")
             return
 
     d = {"nome": nome, "data": f"{GIORNI[giorno.weekday()]} {giorno.day} {MESI[giorno.month - 1]}",
-         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None, "privati": None, "aria": None, "notizie": None}
+         "impegni": [], "meteo": None, "da_fare": None, "concorsi": None, "privati": None, "aria": None, "notizie": None, "scuola": None}
     lat, lon, luogo = p.get("lat", 45.43), p.get("lon", 10.18), p.get("luogo", "Bagnolo Mella")
     passi = [("impegni", lambda: leggi_impegni(giorno), "calendario FamilyWall non raggiungibile"),
              ("meteo", lambda: leggi_meteo(giorno, lat, lon, luogo), "meteo non disponibile")]
@@ -351,6 +419,8 @@ def riepilogo_persona(p, giorno, adesso, a):
         passi.append(("aria", lambda: __import__("extra").leggi_aria(giorno, lat, lon), "qualità dell'aria non disponibile"))
     if p.get("notizie"):
         passi.append(("notizie", lambda: __import__("extra").leggi_notizie(3), "notizie non disponibili"))
+    if p.get("scuola"):
+        passi.append(("scuola", lambda: notizie_scuola(STATI / f"{slug}-scuola.json"), "notizie sul concorso scuola non disponibili"))
     if p.get("privati"):
         passi.append(("privati", lambda: cerca_privati(giorno, p["privati"], STATI / f"{slug}-privati.json"),
                       "ricerca offerte private non riuscita"))
