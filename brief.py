@@ -398,9 +398,12 @@ def riepilogo_persona(p, giorno, adesso, a):
         print(f"[{nome}] manca l'id della chat Telegram: salto.")
         return
     ultimo = STATI / f"{slug}-ultimo-invio.txt"
-    if not (a.sempre or a.prova or a.data):
+    # --sempre (avvio da cron-job.org o a mano): ignora l'orario ma non manda due volte nello stesso giorno
+    # --forza: manda comunque
+    if not (a.forza or a.prova or a.data):
         gia = ultimo.exists() and ultimo.read_text().strip() == adesso.date().isoformat()
-        if gia or not (ORA_INVIO <= adesso.hour < ORA_FINE):
+        fuori = not (ORA_INVIO <= adesso.hour < ORA_FINE) and not a.sempre
+        if gia or fuori:
             print(f"[{nome}] {adesso:%H:%M} a Roma ({'già inviato oggi' if gia else 'fuori orario'}): salto.")
             return
 
@@ -450,7 +453,8 @@ def riepilogo_persona(p, giorno, adesso, a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--prova", action="store_true")
-    ap.add_argument("--sempre", action="store_true")
+    ap.add_argument("--sempre", action="store_true", help="ignora l'orario (ma non invia due volte al giorno)")
+    ap.add_argument("--forza", action="store_true", help="invia comunque, anche se già inviato oggi")
     ap.add_argument("--data")
     ap.add_argument("--solo", help="manda solo a questa persona (nome come in persone.json)")
     a = ap.parse_args()
